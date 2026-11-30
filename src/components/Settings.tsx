@@ -14,6 +14,7 @@ import { AnimatePresence } from "motion/react";
 import type { Category } from "../types/clip";
 import { UnderlineLoader } from "./UnderlineLoader";
 import { describeError } from "../utils/errors";
+import { type UpdateInfo, type UpdateStatus, updateCheckError, updateInstallError } from "../utils/updates";
 
 interface SettingsProps {
   onClose: () => void;
@@ -33,13 +34,6 @@ interface BackendStatusInfo {
 }
 
 type Theme = "dark" | "light" | "system";
-
-/// An update offered by the endpoint, as returned by the check_for_update command.
-interface UpdateInfo {
-  version: string;
-  current: string;
-  notes: string;
-}
 
 /// Where the Updates section's check has got to.
 type UpdateState =
@@ -64,7 +58,21 @@ function updateStatusLabel(state: UpdateState): string {
     case "installing":
       return "Downloading, SynaptClip will restart when it finishes";
     case "error":
-      return `Could not check: ${state.message}`;
+      return state.message;
+  }
+}
+
+/// The Updates section's starting state, from the cached check.
+function stateFromStatus(status: UpdateStatus): UpdateState {
+  // A failed check keeps an update found earlier, so offer it.
+  if (status.found) return { kind: "available", info: status.found };
+  switch (status.outcome?.kind) {
+    case "up_to_date":
+      return { kind: "none" };
+    case "failed":
+      return { kind: "error", message: updateCheckError() };
+    default:
+      return { kind: "idle" };
   }
 }
 
@@ -236,7 +244,7 @@ export function Settings({ onClose }: SettingsProps) {
       const info = await invoke<UpdateInfo | null>("check_for_update");
       setUpdateState(info ? { kind: "available", info } : { kind: "none" });
     } catch (e) {
-      setUpdateState({ kind: "error", message: describeError(e, "Check your internet connection and try again.") });
+      setUpdateState({ kind: "error", message: updateCheckError(e) });
     } finally {
       await coreCheck;
     }
@@ -282,7 +290,7 @@ export function Settings({ onClose }: SettingsProps) {
       // Succeeds by restarting into the new version, so nothing follows it.
       await invoke("install_update");
     } catch (e) {
-      setUpdateState({ kind: "error", message: describeError(e, "The update could not be installed. Try again later.") });
+      setUpdateState({ kind: "error", message: updateInstallError(e) });
     }
   }, []);
 
@@ -297,9 +305,15 @@ export function Settings({ onClose }: SettingsProps) {
         setCrashReports(s.crash_reports_enabled !== "false");
         const auto = s.auto_update_check !== "false";
         setAutoUpdate(auto);
-        // Check on open when the preference allows it, so the section shows
-        // real status rather than an inert button waiting to be clicked.
-        if (auto) void checkForUpdate();
+        // Show the cached result without a network call. Check only when
+        // there is no recent result and automatic checks are on; the button
+        // always checks.
+        invoke<UpdateStatus>("get_update_status")
+          .catch(() => null)
+          .then((cached) => {
+            if (cached) setUpdateState(stateFromStatus(cached));
+            if (auto && (!cached || cached.stale)) void checkForUpdate();
+          });
       })
       .catch((err) =>
         setSaveError(describeError(err, "Could not load your settings. The values shown are defaults.")),
