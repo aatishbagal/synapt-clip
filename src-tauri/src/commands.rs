@@ -898,6 +898,8 @@ use crate::updates::UpdateInfo;
 async fn fetch_update(app: &AppHandle) -> Result<Option<UpdateInfo>, String> {
     use tauri_plugin_updater::UpdaterExt;
 
+    // One line per network check, so cached reads can be told apart in logs.
+    tracing::info!("update check: contacting the update endpoint");
     let update = app
         .updater()
         .map_err(|e| e.to_string())?
