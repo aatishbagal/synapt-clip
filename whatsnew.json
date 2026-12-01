@@ -1,6 +1,16 @@
 {
   "versions": [
     {
+      "version": "0.6.2",
+      "date": "2026-12-01",
+      "headline": "Update notice on the panel",
+      "highlights": [
+        "See when an update is ready at the bottom of the panel and install it in one click",
+        "Settings no longer checks for updates every time it opens",
+        "Includes a security update for a bundled dependency"
+      ]
+    },
+    {
       "version": "0.6.1",
       "date": "2026-11-16",
       "headline": "Security update: dependency vulnerability patches",

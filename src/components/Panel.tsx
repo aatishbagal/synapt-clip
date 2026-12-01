@@ -13,6 +13,8 @@ import { DevicesSection } from "./DevicesSection";
 import { ClipReceivePopup } from "./ClipReceivePopup";
 import { CrashPopup, type CrashReport } from "./CrashPopup";
 import { WhatsNewModal, type WhatsNewEntry } from "./WhatsNewModal";
+import { UpdateNotice } from "./UpdateNotice";
+import { useUpdateNotice } from "../hooks/useUpdateNotice";
 import { EmptyState } from "./EmptyState";
 import { InlineConfirm } from "./InlineConfirm";
 import { describeError } from "../utils/errors";
@@ -72,6 +74,8 @@ export function Panel({ onOpenSettings }: PanelProps) {
   // The latest release notes and the running version they are shown for.
   const [whatsNew, setWhatsNew] = useState<{ entry: WhatsNewEntry; version: string } | null>(null);
   const [scrollToClipId, setScrollToClipId] = useState<number | null>(null);
+  // Lowest priority: never shown over the crash report or What's New.
+  const updateNotice = useUpdateNotice(crashReport !== null || whatsNew !== null);
   const [bridgeState, setBridgeState] = useState<BridgeState>({
     active: false,
     peers: [],
@@ -645,6 +649,22 @@ export function Panel({ onOpenSettings }: PanelProps) {
           scrollToId={scrollToClipId}
         />
       )}
+
+      {/* Pinned under the list in its own space, so it never covers clips. */}
+      <AnimatePresence>
+        {updateNotice.visible && updateNotice.info && (
+          <UpdateNotice
+            key="update-notice"
+            appName="SynaptClip"
+            version={updateNotice.info.version}
+            installing={updateNotice.installing}
+            error={updateNotice.error}
+            onInstall={updateNotice.install}
+            onDismiss={updateNotice.dismiss}
+            margin="8px 12px 12px"
+          />
+        )}
+      </AnimatePresence>
 
       <AnimatePresence>
         {crashReport && (
