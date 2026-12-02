@@ -11,6 +11,7 @@ mod share;
 mod storage;
 mod synapt;
 mod tray;
+mod updates;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
@@ -245,13 +246,18 @@ pub fn run() {
                 app.handle().clone(),
             ));
 
-            // Automatic update check. Delayed so it does not compete with the
-            // rest of startup for the first seconds.
+            // Automatic update check: once shortly after startup, then about
+            // once a day while SynaptClip keeps running in the tray. Each
+            // wake-up only checks when the setting is on and the last result is
+            // old enough.
             let db_for_updates = db.clone();
             let handle_updates = app.handle().clone();
             tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(std::time::Duration::from_secs(15)).await;
-                commands::run_auto_update_check(&handle_updates, &db_for_updates).await;
+                tokio::time::sleep(updates::STARTUP_DELAY).await;
+                loop {
+                    commands::run_auto_update_check(&handle_updates, &db_for_updates).await;
+                    tokio::time::sleep(updates::RECHECK_POLL).await;
+                }
             });
 
             if let Some(window) = app.get_webview_window("main") {
@@ -536,6 +542,7 @@ pub fn run() {
             commands::dismiss_crash_log,
             commands::open_crash_report_email,
             commands::get_core_update_status,
+            commands::get_update_status,
             commands::check_core_update,
             commands::check_for_update,
             commands::install_update,

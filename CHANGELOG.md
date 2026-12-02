@@ -2,6 +2,14 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.6.2] - 2026-12-01 (hotfix)
+### Added
+- A notice at the bottom of the panel when an update is ready, with Install and Dismiss
+- SynaptClip checks for updates about once a day while it runs, and Settings shows the last result instead of checking every time it opens
+### Fixed
+- Update errors in Settings no longer say another device is offline
+- Updated the serde_with dependency for a security advisory
+
 ## [0.6.1] - 2026-11-16
 ### Security
 - Updated the Windows updater ZIP dependency to 9.0.5 for CVE-2026-115905, CVE-2026-115906, and CVE-2026-115909
