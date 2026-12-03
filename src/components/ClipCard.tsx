@@ -20,6 +20,8 @@ interface ClipCardProps {
   hideDelete?: boolean;
   onRightClick?: (e: React.MouseEvent) => void;
   onToggleSelect?: (id: number) => void;
+  /** Double click: open the clip in the view and edit pane. */
+  onOpen?: (id: number) => void;
 }
 
 function formatBytes(n: number): string {
@@ -45,6 +47,7 @@ export function ClipCard({
   hideDelete,
   onRightClick,
   onToggleSelect,
+  onOpen,
 }: ClipCardProps) {
   const [copied, setCopied] = useState(false);
 
@@ -107,6 +110,14 @@ export function ClipCard({
       id={clipRowId(clip.id)}
       data-clip-id={clip.id}
       onClick={handleCardClick}
+      onDoubleClick={
+        onOpen && !bulkMode
+          ? (e) => {
+              e.stopPropagation();
+              onOpen(clip.id);
+            }
+          : undefined
+      }
       onContextMenu={handleContextMenu}
       data-selected={highlighted}
       aria-selected={highlighted}

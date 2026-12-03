@@ -284,6 +284,7 @@ Currently in use:
 - Receive popup: slides up from `translateY(100%)` on `SPRING`, exits on a stiffer spring through `AnimatePresence`
 - Context menu: scale 0.95 to 1 with opacity from the top-left, `SPRING_GENTLE`
 - Devices section: `FADE_IN`
+- Slide-in panes (edit pane, remote clipboard view): slide from the right over 200ms (`DURATION.medium`, `EASE_STANDARD`) and leave in 150ms; a full-width spring would take longer than 300ms to settle
 - App wrapper fade-in: `.panel-root`, 150ms `--ease-standard`
 - Receive popup auto-dismiss bar: `8000ms linear` (a countdown, pauses on hover; marked `data-motion-timer`)
 - Popup button opacity: `120ms ease`
@@ -455,6 +456,19 @@ is the selected-row look: `--surface-hover` fill plus the 2px `--accent` bar on 
 - Items: Copy to clipboard, View and edit, Send via Synapt (only with Synapt running and a device online; a device list opens to the right when more than one is online), Delete
 - The search field keeps focus; the menu takes the arrow keys, Enter and Escape while it is open and the field announces the highlighted item through `aria-activedescendant`
 - ArrowUp and ArrowDown wrap, Enter runs, ArrowLeft or Escape closes the topmost level
+
+### Slide-in Pane
+
+- `SlideInPane` covers the search field, the tabs, the Devices section and the list, and leaves the header, the error line and the bottom notices visible; what it covers is `inert` while it is open
+- Top row: a labelled Back button (Escape does the same) and a 12px title
+- Used by the view and edit pane and the remote clipboard view; a click outside counts as Back except on popups and notices marked `data-keep-pane`
+
+### View and Edit Pane
+
+- Opens from the action menu's View and edit or a double click on a row; loads the full text with `get_clip_content` and shows "Loading the clip..." only after 300ms
+- A plain textarea (`.input`, 13px, 20px line height), monospace for clips in the Code category, selection in `--accent-soft`; not controlled by React, so a 1 MB clip stays responsive
+- Save as new clip (secondary) and Save and copy (primary, Cmd or Ctrl+Enter); the original is always kept, and a muted line says so
+- Leaving with unsaved changes asks "Discard your changes?" with `InlineConfirm`
 
 ### Panel keyboard
 

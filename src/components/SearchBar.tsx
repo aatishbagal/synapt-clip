@@ -29,6 +29,8 @@ interface SearchBarProps {
   activeDescendant?: string;
   /** Id of the list the field drives. */
   controls?: string;
+  /** Changing this number clears the field, for the panel's own resets. */
+  clearRequest?: number;
 }
 
 const DEBOUNCE_MS = 150;
@@ -42,6 +44,7 @@ export function SearchBar({
   inputRef: externalRef,
   activeDescendant,
   controls,
+  clearRequest = 0,
 }: SearchBarProps) {
   const ownRef = useRef<HTMLInputElement>(null);
   const inputRef = externalRef ?? ownRef;
@@ -112,6 +115,12 @@ export function SearchBar({
     onClear();
     inputRef.current?.focus();
   }, [onClear, inputRef]);
+
+  useEffect(() => {
+    if (clearRequest > 0) handleClear();
+    // Only a new request clears; handleClear changing identity does not.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clearRequest]);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLInputElement>) => {

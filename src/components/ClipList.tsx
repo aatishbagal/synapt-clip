@@ -26,6 +26,8 @@ interface ClipListProps {
   selectedId?: number | null;
   /** Id of the list element, for the search field's aria-controls. */
   listId?: string;
+  /** Double click on a row. */
+  onOpen?: (id: number) => void;
 }
 
 function SkeletonRow() {
@@ -57,6 +59,7 @@ export function ClipList({
   scrollToId,
   selectedId = null,
   listId,
+  onOpen,
 }: ClipListProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   useScrollIntoView(containerRef, selectedId);
@@ -111,6 +114,7 @@ export function ClipList({
               bulkMode={bulkMode}
               isSelected={selectedIds?.has(clip.id) ?? false}
               onToggleSelect={onToggleSelect}
+              onOpen={onOpen}
               onRightClick={onRightClick ? (e) => onRightClick(clip, e) : undefined}
             />
           </motion.div>

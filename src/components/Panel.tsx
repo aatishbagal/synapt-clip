@@ -19,6 +19,7 @@ import { EmptyState } from "./EmptyState";
 import { TestBuildBadge } from "./TestBuildBadge";
 import { InlineConfirm } from "./InlineConfirm";
 import { ActionMenu } from "./ActionMenu";
+import { ClipEditPane } from "./ClipEditPane";
 import { AnchoredLayer, anchorFor, type RowAnchor } from "./AnchoredLayer";
 import type { SearchKeyInfo } from "./SearchBar";
 import {
@@ -115,6 +116,16 @@ export function Panel({ onOpenSettings }: PanelProps) {
   const [pendingDelete, setPendingDelete] = useState<RowLayer>(null);
   // The highlighted action menu entry, announced through the search field.
   const [menuActiveId, setMenuActiveId] = useState<string | null>(null);
+  // The clip open in the view and edit pane.
+  const [editClip, setEditClip] = useState<Clip | null>(null);
+  const editOpenRef = useRef(false);
+  editOpenRef.current = editClip !== null;
+  // Bumped to clear the search field from here.
+  const [clearSearchRequest, setClearSearchRequest] = useState(0);
+  // A clip to select as soon as it shows up in the list (a just-saved edit).
+  const pendingSelectRef = useRef<number | null>(null);
+  // Everything the slide-in pane covers; inert while a pane is open.
+  const coveredRef = useRef<HTMLDivElement>(null);
   const entrance = useEntranceOnShow(PANEL_ENTER);
 
   const reloadCategories = useCallback(() => {
@@ -266,6 +277,9 @@ export function Panel({ onOpenSettings }: PanelProps) {
     const unlistenNew = listen<Clip>("clip:new", (event) => {
       setClips((prev) => {
         if (activeTab !== "all") return prev;
+        // A saved edit is added here as soon as it is saved, so the event can
+        // arrive for a clip that is already listed.
+        if (prev.some((c) => c.id === event.payload.id)) return prev;
         return [event.payload, ...prev];
       });
     });
@@ -458,7 +472,13 @@ export function Panel({ onOpenSettings }: PanelProps) {
   // whatever took its place.
   useEffect(() => {
     const ids = visibleKey === "" ? [] : visibleKey.split(",").map(Number);
-    setSelectedId((prev) => reconcileSelection(prev, ids));
+    const pending = pendingSelectRef.current;
+    if (pending !== null && ids.includes(pending)) {
+      pendingSelectRef.current = null;
+      setSelectedId(pending);
+    } else {
+      setSelectedId((prev) => reconcileSelection(prev, ids));
+    }
     setActionMenu((menu) => (menu && ids.includes(menu.clipId) ? menu : null));
   }, [visibleKey]);
 
@@ -469,7 +489,7 @@ export function Panel({ onOpenSettings }: PanelProps) {
     guide: false,
     confirm: pendingDelete !== null || confirmClear,
     actionMenu: actionMenu !== null || contextMenu !== null,
-    pane: false,
+    pane: editClip !== null,
     receivePopup: receivePopup !== null,
     searchText: isSearching,
   };
@@ -535,7 +555,8 @@ export function Panel({ onOpenSettings }: PanelProps) {
       setActionMenu(null);
       setPendingDelete(null);
       setContextMenu(null);
-      focusSearch();
+      // An open edit pane keeps its text and focus across a hide.
+      if (!editOpenRef.current) focusSearch();
     });
     return () => {
       unlisten.then((fn) => fn()).catch(() => undefined);
@@ -562,6 +583,43 @@ export function Panel({ onOpenSettings }: PanelProps) {
   const closeActionMenu = useCallback(() => {
     setActionMenu(null);
   }, []);
+
+  const openEdit = useCallback((id: number) => {
+    const clip = clips.find((c) => c.id === id);
+    if (!clip) return;
+    setActionMenu(null);
+    setContextMenu(null);
+    setPendingDelete(null);
+    setSelectedId(id);
+    setEditClip(clip);
+  }, [clips]);
+
+  // Back on the row the pane was opened from, with focus in the search field.
+  const closeEdit = useCallback(() => {
+    setEditClip(null);
+    requestAnimationFrame(focusSearch);
+  }, [focusSearch]);
+
+  // A saved edit is the newest clip: show it at the top of All and select it.
+  const handleEditSaved = useCallback(
+    (saved: Clip, copied: boolean, copyRequested: boolean) => {
+      setEditClip(null);
+      if (isSearching) setClearSearchRequest((n) => n + 1);
+      if (activeTab !== "all") switchTab("all");
+      setClips((prev) => (prev.some((c) => c.id === saved.id) ? prev : [saved, ...prev]));
+      pendingSelectRef.current = saved.id;
+      if (copyRequested && !copied) {
+        setActionError("The clip was saved, but it could not be copied. Select it and press Enter to copy it.");
+      }
+      requestAnimationFrame(focusSearch);
+    },
+    [isSearching, activeTab, switchTab, focusSearch],
+  );
+
+  // Keyboard and screen readers cannot reach what the pane covers.
+  useEffect(() => {
+    coveredRef.current?.toggleAttribute("inert", editClip !== null);
+  }, [editClip]);
 
   const emptyStateFor = (tab: string): { title: string; detail: string } => {
     if (tab === "pinned") {
@@ -734,7 +792,10 @@ export function Panel({ onOpenSettings }: PanelProps) {
         </div>
       )}
 
+      <div className="relative flex-1 min-h-0 flex flex-col">
+      <div ref={coveredRef} className="flex-1 min-h-0 flex flex-col">
       <SearchBar
+        clearRequest={clearSearchRequest}
         inputRef={inputRef}
         onResults={handleResults}
         onClear={handleClearSearch}
@@ -794,6 +855,7 @@ export function Panel({ onOpenSettings }: PanelProps) {
                       matchPositions={result.match_positions}
                       selected={result.clip_id === selectedId}
                       onRightClick={(e) => onCardRightClick(clip, e)}
+                      onOpen={openEdit}
                     />
                   </motion.div>
                 );
@@ -821,9 +883,25 @@ export function Panel({ onOpenSettings }: PanelProps) {
           scrollToId={scrollToClipId}
           selectedId={selectedId}
           listId={LIST_ID}
+          onOpen={openEdit}
         />
       )}
+      </div>
 
+      <AnimatePresence>
+        {editClip && (
+          <ClipEditPane
+            key={editClip.id}
+            clip={editClip}
+            onClose={closeEdit}
+            onSaved={handleEditSaved}
+          />
+        )}
+      </AnimatePresence>
+      </div>
+
+      {/* Popups and notices: a click on them never counts as leaving a pane. */}
+      <div data-keep-pane className="contents">
       {/* Pinned under the list in its own space, so it never covers clips. */}
       <AnimatePresence>
         {updateNotice.visible && updateNotice.info && (
@@ -883,6 +961,7 @@ export function Panel({ onOpenSettings }: PanelProps) {
           />
         )}
       </AnimatePresence>
+      </div>
 
       {contextMenu && (
         <ContextMenu
@@ -909,7 +988,7 @@ export function Panel({ onOpenSettings }: PanelProps) {
         <ActionMenu
           key={actionMenu.clipId}
           anchor={actionMenu.anchor}
-          canEdit={false}
+          canEdit={true}
           peers={bridgeState.active ? bridgeState.peers : []}
           onActiveChange={setMenuActiveId}
           onClose={closeActionMenu}
@@ -917,6 +996,7 @@ export function Panel({ onOpenSettings }: PanelProps) {
             const id = actionMenu.clipId;
             setActionMenu(null);
             if (item === "copy") copyAndHide(id);
+            else if (item === "edit") openEdit(id);
             else if (item === "delete") requestDelete(id);
           }}
           onSend={async (peerId) => {

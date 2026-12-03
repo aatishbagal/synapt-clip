@@ -441,6 +441,12 @@ html[data-window="panel"] body {
   .menu-separator {
     border-top: 1px solid var(--border);
   }
+
+  /* Selected text in the clip editor: --accent-soft under --text. */
+  .editor::selection {
+    background-color: var(--accent-soft);
+    color: var(--text);
+  }
 }
 
 /* Experimental UI scope. Overrides for the UI in development live here so they
