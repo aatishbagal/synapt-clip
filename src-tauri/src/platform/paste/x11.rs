@@ -59,7 +59,9 @@ fn window_pid(conn: &RustConnection, window: Window) -> Option<u32> {
         .ok()?
         .reply()
         .ok()?;
-    reply.value32()?.next()
+    // Consume the borrowing iterator inside the expression so nothing that
+    // borrows `reply` outlives it.
+    reply.value32().and_then(|mut values| values.next())
 }
 
 /// The active window, unless it belongs to this process.
