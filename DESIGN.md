@@ -470,6 +470,15 @@ is the selected-row look: `--surface-hover` fill plus the 2px `--accent` bar on 
 - Save as new clip (secondary) and Save and copy (primary, Cmd or Ctrl+Enter); the original is always kept, and a muted line says so
 - Leaving with unsaved changes asks "Discard your changes?" with `InlineConfirm`
 
+### Remote Clipboard View
+
+- Opens from "Browse clipboard" on a device row in the Devices section: shown for online devices, and for offline ones only while a list fetched earlier is still kept in memory
+- Shows the kept list at once (`get_cached_peer_clips`, no network) and fetches a fresh one when the device is online; Refresh fetches again and is disabled while the device is offline
+- A muted status line: "Last updated 5 minutes ago", or "Device is offline. Showing the list from 5 minutes ago."; "Getting the latest clips..." while a fetch runs
+- Filter field on top (local only, never asks the device), rows as `.list-row` with a one-line monospace preview and a muted line for age, source, Pinned and "Too long to copy from another device"
+- Enter or a click copies; "Copied" shows for 1.5s. Fetch errors are one `error-text` line naming the device and the next step; "not shared" also clears the list
+- Nothing from another device is written to localStorage, files, the database or logs: the list lives in React state and in the backend's memory
+
 ### Panel keyboard
 
 The rules live in `src/panel/panelKeys.ts` (unit tested). The search field keeps focus

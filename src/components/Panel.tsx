@@ -20,6 +20,8 @@ import { TestBuildBadge } from "./TestBuildBadge";
 import { InlineConfirm } from "./InlineConfirm";
 import { ActionMenu } from "./ActionMenu";
 import { ClipEditPane } from "./ClipEditPane";
+import { RemoteBrowseView } from "./RemoteBrowseView";
+import type { PeerSnapshot } from "../types/remote";
 import { AnchoredLayer, anchorFor, type RowAnchor } from "./AnchoredLayer";
 import type { SearchKeyInfo } from "./SearchBar";
 import {
@@ -40,7 +42,7 @@ import { useScrollIntoView } from "../panel/useScrollIntoView";
 import { describeError } from "../utils/errors";
 import type { Category, Clip } from "../types/clip";
 import type { SearchResult } from "../types/search";
-import type { BridgeState } from "../types/synapt";
+import type { BridgeState, SynaptPeer } from "../types/synapt";
 import { useEntranceOnShow } from "../hooks/useEntranceOnShow";
 import { PANEL_ENTER, RESULT_ITEM, ITEM_EXIT } from "../animations";
 
@@ -118,8 +120,13 @@ export function Panel({ onOpenSettings }: PanelProps) {
   const [menuActiveId, setMenuActiveId] = useState<string | null>(null);
   // The clip open in the view and edit pane.
   const [editClip, setEditClip] = useState<Clip | null>(null);
+  // The device whose clipboard is open in the browse view.
+  const [browsePeer, setBrowsePeer] = useState<{ id: string; name: string } | null>(null);
+  // Offline devices whose last list is still kept in memory by the backend.
+  const [cachedPeerIds, setCachedPeerIds] = useState<ReadonlySet<string>>(new Set());
+  const paneOpen = editClip !== null || browsePeer !== null;
   const editOpenRef = useRef(false);
-  editOpenRef.current = editClip !== null;
+  editOpenRef.current = paneOpen;
   // Bumped to clear the search field from here.
   const [clearSearchRequest, setClearSearchRequest] = useState(0);
   // A clip to select as soon as it shows up in the list (a just-saved edit).
@@ -489,7 +496,7 @@ export function Panel({ onOpenSettings }: PanelProps) {
     guide: false,
     confirm: pendingDelete !== null || confirmClear,
     actionMenu: actionMenu !== null || contextMenu !== null,
-    pane: editClip !== null,
+    pane: paneOpen,
     receivePopup: receivePopup !== null,
     searchText: isSearching,
   };
@@ -618,8 +625,47 @@ export function Panel({ onOpenSettings }: PanelProps) {
 
   // Keyboard and screen readers cannot reach what the pane covers.
   useEffect(() => {
-    coveredRef.current?.toggleAttribute("inert", editClip !== null);
-  }, [editClip]);
+    coveredRef.current?.toggleAttribute("inert", paneOpen);
+  }, [paneOpen]);
+
+  // Which offline devices can still be browsed: those with a kept list. Asked
+  // again whenever the device list changes or the browse view closes.
+  const offlineKey = bridgeState.active
+    ? bridgeState.peers.filter((p) => !p.online).map((p) => p.id).join(",")
+    : "";
+  useEffect(() => {
+    if (browsePeer !== null) return;
+    let current = true;
+    const ids = offlineKey === "" ? [] : offlineKey.split(",");
+    Promise.all(
+      ids.map((peerId) =>
+        invoke<PeerSnapshot | null>("get_cached_peer_clips", { peerId })
+          .then((snap) => (snap ? peerId : null))
+          .catch(() => null),
+      ),
+    ).then((found) => {
+      if (current) setCachedPeerIds(new Set(found.filter((id): id is string => id !== null)));
+    });
+    return () => {
+      current = false;
+    };
+  }, [offlineKey, browsePeer]);
+
+  const openBrowse = useCallback((peer: SynaptPeer) => {
+    setActionMenu(null);
+    setContextMenu(null);
+    setPendingDelete(null);
+    setBrowsePeer({ id: peer.id, name: peer.name });
+  }, []);
+
+  const closeBrowse = useCallback(() => {
+    setBrowsePeer(null);
+    requestAnimationFrame(focusSearch);
+  }, [focusSearch]);
+
+  const browsedPeer = browsePeer
+    ? bridgeState.peers.find((p) => p.id === browsePeer.id)
+    : undefined;
 
   const emptyStateFor = (tab: string): { title: string; detail: string } => {
     if (tab === "pinned") {
@@ -821,6 +867,8 @@ export function Panel({ onOpenSettings }: PanelProps) {
           onSendLatest={async (peerId) => {
             await invoke("send_latest_clip_to_peer", { peerId });
           }}
+          onBrowse={openBrowse}
+          cachedPeerIds={cachedPeerIds}
         />
       )}
 
@@ -895,6 +943,15 @@ export function Panel({ onOpenSettings }: PanelProps) {
             clip={editClip}
             onClose={closeEdit}
             onSaved={handleEditSaved}
+          />
+        )}
+        {browsePeer && (
+          <RemoteBrowseView
+            key={browsePeer.id}
+            peerId={browsePeer.id}
+            deviceName={browsedPeer?.name ?? browsePeer.name}
+            online={bridgeState.active && (browsedPeer?.online ?? false)}
+            onClose={closeBrowse}
           />
         )}
       </AnimatePresence>

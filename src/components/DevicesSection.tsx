@@ -7,6 +7,10 @@ import { describeError } from "../utils/errors";
 interface DevicesSectionProps {
   peers: SynaptPeer[];
   onSendLatest: (peerId: string) => Promise<void>;
+  /** Open the device's clipboard. */
+  onBrowse: (peer: SynaptPeer) => void;
+  /** Offline devices whose last list is still kept in memory. */
+  cachedPeerIds: ReadonlySet<string>;
 }
 
 type SendStatus = "idle" | "sending" | "sent" | "error";
@@ -14,9 +18,12 @@ type SendStatus = "idle" | "sending" | "sent" | "error";
 interface PeerRowProps {
   peer: SynaptPeer;
   onSendLatest: (peerId: string) => Promise<void>;
+  onBrowse: (peer: SynaptPeer) => void;
+  /** Whether a kept list exists, which is what makes an offline device browsable. */
+  cached: boolean;
 }
 
-function PeerRow({ peer, onSendLatest }: PeerRowProps) {
+function PeerRow({ peer, onSendLatest, onBrowse, cached }: PeerRowProps) {
   const [status, setStatus] = useState<SendStatus>("idle");
   const [reason, setReason] = useState<string | undefined>(undefined);
 
@@ -47,6 +54,17 @@ function PeerRow({ peer, onSendLatest }: PeerRowProps) {
       <span className="truncate" style={{ color: "var(--text)", fontSize: 13 }}>
         {peer.name}
       </span>
+      <div className="flex items-center gap-2 shrink-0">
+      {(peer.online || cached) && (
+        <button
+          type="button"
+          onClick={() => onBrowse(peer)}
+          aria-label={`Browse clipboard of ${peer.name}`}
+          className="btn btn-secondary shrink-0"
+        >
+          Browse clipboard
+        </button>
+      )}
       {peer.online ? (
         <button
           type="button"
@@ -65,11 +83,12 @@ function PeerRow({ peer, onSendLatest }: PeerRowProps) {
           Offline
         </span>
       )}
+      </div>
     </div>
   );
 }
 
-export function DevicesSection({ peers, onSendLatest }: DevicesSectionProps) {
+export function DevicesSection({ peers, onSendLatest, onBrowse, cachedPeerIds }: DevicesSectionProps) {
   return (
     <motion.div
       {...FADE_IN}
@@ -87,7 +106,13 @@ export function DevicesSection({ peers, onSendLatest }: DevicesSectionProps) {
       ) : (
         <div className="pb-1">
           {peers.map((peer) => (
-            <PeerRow key={peer.id} peer={peer} onSendLatest={onSendLatest} />
+            <PeerRow
+              key={peer.id}
+              peer={peer}
+              onSendLatest={onSendLatest}
+              onBrowse={onBrowse}
+              cached={cachedPeerIds.has(peer.id)}
+            />
           ))}
         </div>
       )}
