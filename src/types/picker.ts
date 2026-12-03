@@ -63,3 +63,41 @@ export type ChooseResult =
   | { outcome: "copied_only"; reason: string }
   | { outcome: "permission_required"; reason: string }
   | { outcome: "failed"; reason: string };
+
+/** Picker position. Mirrors `picker::settings::PickerPosition`. */
+export type PickerPosition = "bottom_center" | "top_center" | "near_cursor";
+
+/** Every paste picker preference. Mirrors `picker::settings::PickerSettings`. */
+export interface PickerSettings {
+  hotkey: string;
+  position: PickerPosition;
+  count: number;
+  include_pinned: boolean;
+  include_received: boolean;
+  style: PickerStyle;
+  auto_paste: boolean;
+}
+
+/** Whether the picker shortcut is live. Mirrors `picker::PickerStatus`. */
+export interface PickerStatus {
+  registered: boolean;
+  /** The Wayland desktop owns the binding. */
+  wayland: boolean;
+  hotkey: string | null;
+  reason: string | null;
+}
+
+/** Mirrors `hotkey::HotkeyErrorKind`. */
+export type HotkeyErrorKind = "invalid" | "conflict" | "registration_failed";
+
+/** Mirrors `hotkey::HotkeyError`. */
+export interface HotkeyError {
+  kind: HotkeyErrorKind;
+  message: string;
+}
+
+/** Whether windows can be placed on a chosen screen. Mirrors `window_placement::PlacementSupport`. */
+export interface PlacementSupport {
+  supported: boolean;
+  reason: string | null;
+}

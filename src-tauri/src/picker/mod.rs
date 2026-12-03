@@ -464,15 +464,7 @@ pub async fn choose(app: &AppHandle, index: usize) -> Result<ChooseResult, Strin
         // Copy only: the picker stays up to show why.
         let result = match copy(entry.content).await {
             Err(reason) => ChooseResult::Failed { reason },
-            Ok(()) => match decision {
-                PasteDecision::NeedsPermission => ChooseResult::PermissionRequired {
-                    reason: paste::PERMISSION_REASON.to_string(),
-                },
-                PasteDecision::CopyOnly(reason) => ChooseResult::CopiedOnly { reason },
-                PasteDecision::Send => ChooseResult::CopiedOnly {
-                    reason: paste::NO_TARGET_REASON.to_string(),
-                },
-            },
+            Ok(()) => copy_only_result(decision),
         };
         with_session(|s| {
             if s.phase == Phase::Choosing {
@@ -489,6 +481,60 @@ pub async fn choose(app: &AppHandle, index: usize) -> Result<ChooseResult, Strin
     close(app);
     tracing::debug!("picker: {}", outcome_name(&result));
     Ok(result)
+}
+
+/// What a choice that only copied reports, for a decision that sends nothing.
+fn copy_only_result(decision: crate::platform::paste::PasteDecision) -> ChooseResult {
+    use crate::platform::paste::{self, PasteDecision};
+    match decision {
+        PasteDecision::NeedsPermission => ChooseResult::PermissionRequired {
+            reason: paste::PERMISSION_REASON.to_string(),
+        },
+        PasteDecision::CopyOnly(reason) => ChooseResult::CopiedOnly { reason },
+        PasteDecision::Send => ChooseResult::CopiedOnly {
+            reason: paste::NO_TARGET_REASON.to_string(),
+        },
+    }
+}
+
+/// Enter in the panel with panel_enter_action set to paste: copy the clip,
+/// hide the panel, give focus back to the app that was in front before the
+/// panel opened, and send the paste, through the same steps as the picker.
+/// When paste is not possible the clip is copied, the panel stays, and the
+/// result says why.
+pub async fn paste_from_panel(app: &AppHandle, id: i64, content: String) -> ChooseResult {
+    use crate::platform::paste::{self, PasteDecision};
+
+    let focus = crate::entrance::panel_focus();
+    let support = paste::support();
+    // Choosing Paste for Enter is the request to paste; the picker's own
+    // auto-paste switch does not apply to the panel.
+    let decision =
+        paste::decide(paste::current_platform(), true, support.permission_granted, focus.is_some());
+    let state = app.state::<crate::AppState>();
+    let copy = |text: String| {
+        crate::clipboard::self_copy::copy_text(&state.self_copy, &state.clipboard_writer, text)
+    };
+    let entry = SnapshotEntry { id, content };
+    let target = match decision {
+        PasteDecision::Send => focus,
+        PasteDecision::CopyOnly(_) | PasteDecision::NeedsPermission => None,
+    };
+    let Some(target) = target else {
+        let result = match copy(entry.content).await {
+            Err(reason) => ChooseResult::Failed { reason },
+            Ok(()) => copy_only_result(decision),
+        };
+        tracing::debug!("panel: clip copied without paste ({})", outcome_name(&result));
+        return result;
+    };
+    if let Some(window) = app.get_webview_window("main") {
+        crate::entrance::hide_and_wait(&window).await;
+    }
+    let result = paste_into(app, target, entry, copy).await;
+    // Debug only: a paste must not write to disk through the log.
+    tracing::debug!("panel: {}", outcome_name(&result));
+    result
 }
 
 /// Copy, give focus back to `target`, wait for the modifiers and send the

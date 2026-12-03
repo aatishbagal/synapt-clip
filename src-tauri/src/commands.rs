@@ -407,6 +407,9 @@ pub async fn set_setting(
         "hotkey" => {
             let _ = app.emit("settings:hotkey_changed", &value);
         }
+        crate::picker::settings::PANEL_ENTER_ACTION_KEY => {
+            let _ = app.emit("settings:panel_enter_action_changed", &value);
+        }
         k if crate::picker::settings::is_picker_key(k) => {
             crate::picker::settings::update_cached(k, &value);
             let _ = app.emit("settings:paste_picker_changed", crate::picker::settings::cached());
@@ -546,6 +549,25 @@ pub async fn picker_choose(
     index: usize,
 ) -> Result<crate::picker::ChooseResult, String> {
     crate::picker::choose(&app, index).await
+}
+
+/// Copy a panel clip and paste it into the app that was in front before the
+/// panel opened: the Enter key when panel_enter_action is paste. Uses the
+/// paste picker's flow. When paste is not possible the clip is only copied,
+/// the panel stays open, and the result says why.
+#[tauri::command]
+pub async fn paste_clip_from_panel(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: i64,
+) -> Result<crate::picker::ChooseResult, String> {
+    let clip = state
+        .db
+        .get_clip_by_id(id)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Clip not found".to_string())?;
+    Ok(crate::picker::paste_from_panel(&app, clip.id, clip.content).await)
 }
 
 /// Close the picker without choosing.

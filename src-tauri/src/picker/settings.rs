@@ -24,6 +24,9 @@ pub const STYLE_KEY: &str = "paste_picker_style";
 /// Whether choosing a clip also sends the paste keystroke.
 pub const AUTO_PASTE_KEY: &str = "paste_picker_auto_paste";
 
+/// What Enter does with the selected clip in the panel: copy or paste.
+pub const PANEL_ENTER_ACTION_KEY: &str = "panel_enter_action";
+
 /// Default picker shortcut, spelled like the stored panel hotkey.
 pub const DEFAULT_HOTKEY: &str = "Ctrl+Alt+V";
 
@@ -204,6 +207,7 @@ pub fn validate_generic(key: &str, value: &str) -> Result<(), String> {
         COUNT_KEY => parse_count(value).is_some(),
         INCLUDE_PINNED_KEY | INCLUDE_RECEIVED_KEY | AUTO_PASTE_KEY => parse_bool(value).is_some(),
         STYLE_KEY => PickerStyle::parse(value).is_some(),
+        PANEL_ENTER_ACTION_KEY => matches!(value, "copy" | "paste"),
         _ => return Ok(()),
     };
     if ok {
@@ -213,6 +217,7 @@ pub fn validate_generic(key: &str, value: &str) -> Result<(), String> {
             POSITION_KEY => "bottom_center, top_center or near_cursor",
             COUNT_KEY => "3 or 5",
             STYLE_KEY => "horizontal, vertical or grid",
+            PANEL_ENTER_ACTION_KEY => "copy or paste",
             _ => "true or false",
         };
         Err(format!("{key} must be {allowed}, not {value:?}"))
@@ -301,6 +306,8 @@ mod tests {
             (STYLE_KEY, "vertical"),
             (STYLE_KEY, "grid"),
             (AUTO_PASTE_KEY, "true"),
+            (PANEL_ENTER_ACTION_KEY, "copy"),
+            (PANEL_ENTER_ACTION_KEY, "paste"),
             ("theme", "anything"),
         ] {
             assert!(validate_generic(key, value).is_ok(), "{key}={value}");
@@ -318,6 +325,8 @@ mod tests {
             (INCLUDE_PINNED_KEY, "1"),
             (STYLE_KEY, "list"),
             (AUTO_PASTE_KEY, ""),
+            (PANEL_ENTER_ACTION_KEY, "Paste"),
+            (PANEL_ENTER_ACTION_KEY, ""),
         ] {
             let err = validate_generic(key, value).err().unwrap_or_default();
             assert!(err.starts_with(key), "{key}={value}: {err}");

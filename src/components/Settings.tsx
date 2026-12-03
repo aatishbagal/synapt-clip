@@ -6,6 +6,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { X } from "lucide-react";
 import { Select } from "./Select";
+import { Row, Section } from "./SettingsLayout";
+import { PasteSettings } from "./PasteSettings";
 import { InlineConfirm } from "./InlineConfirm";
 import { ExperimentalSettings } from "./ExperimentalSettings";
 import { EXPERIMENTAL_UI_AVAILABLE } from "../experimental";
@@ -14,6 +16,7 @@ import { AnimatePresence } from "motion/react";
 import type { Category } from "../types/clip";
 import { UnderlineLoader } from "./UnderlineLoader";
 import { describeError } from "../utils/errors";
+import { RECORDING_TIMEOUT_MS, formatHotkey, readCombo } from "../settings/hotkeys";
 import { type UpdateInfo, type UpdateStatus, updateCheckError, updateInstallError } from "../utils/updates";
 
 interface SettingsProps {
@@ -91,14 +94,6 @@ const EXPIRY_OPTIONS: { value: string; label: string }[] = [
   { value: "90", label: "90 days" },
 ];
 
-// KeyboardEvent.code values, unlike event.key, are unaffected by which
-// modifiers are held. This matters on macOS, where holding Option rewrites
-// event.key: Option+V reports "\u221a" rather than "V", so a recorder that reads
-// event.key stores a combination the OS can never register.
-/// How long the recorder stays open with no key pressed before it gives the
-/// global hotkey back. The hotkey does nothing while recording, so this bounds
-/// how long an abandoned recorder can leave it inert.
-const RECORDING_TIMEOUT_MS = 15000;
 
 /// What each built-in category matches, shown under its toggle.
 const SYSTEM_CATEGORY_HINTS: Record<string, string> = {
@@ -109,73 +104,6 @@ const SYSTEM_CATEGORY_HINTS: Record<string, string> = {
   "File Path": "Absolute, ~/ and ./ file paths",
   Color: "Hex colors such as #1a2b3c",
 };
-
-const MODIFIER_CODES = new Set([
-  "ControlLeft",
-  "ControlRight",
-  "AltLeft",
-  "AltRight",
-  "ShiftLeft",
-  "ShiftRight",
-  "MetaLeft",
-  "MetaRight",
-  "CapsLock",
-  "NumLock",
-  "ScrollLock",
-]);
-
-const NAMED_KEY_CODES = new Set([
-  "Space",
-  "Escape",
-  "Enter",
-  "Tab",
-  "Backspace",
-  "Delete",
-  "Insert",
-  "Home",
-  "End",
-  "PageUp",
-  "PageDown",
-  "Minus",
-  "Equal",
-  "Comma",
-  "Period",
-  "Slash",
-  "Backslash",
-  "Semicolon",
-  "Quote",
-  "Backquote",
-  "BracketLeft",
-  "BracketRight",
-]);
-
-// Translate a KeyboardEvent.code into a key name the Tauri global shortcut
-// parser accepts. Returns null for codes that cannot terminate a combination.
-function codeToShortcutKey(code: string): string | null {
-  if (code.startsWith("Key")) return code.slice(3);
-  if (code.startsWith("Digit")) return code.slice(5);
-  if (code.startsWith("Arrow")) return code.slice(5);
-  if (/^F\d{1,2}$/.test(code)) return code;
-  if (code.startsWith("Numpad")) return code;
-  if (NAMED_KEY_CODES.has(code)) return code;
-  return null;
-}
-
-// Stored combinations use the plugin's names (Ctrl, Alt, Shift, Super). macOS
-// users expect to read them back as the glyph-free names Apple uses.
-function formatHotkey(combo: string, isMac: boolean): string {
-  return combo
-    .split("+")
-    .map((part) => {
-      const token = part.trim();
-      if (!isMac) return token;
-      if (token === "Super") return "Cmd";
-      if (token === "Alt") return "Option";
-      if (token === "Ctrl") return "Control";
-      return token;
-    })
-    .join(" + ");
-}
 
 function parseExcluded(raw: string | undefined): string[] {
   if (!raw) return [];
@@ -481,46 +409,18 @@ export function Settings({ onClose }: SettingsProps) {
     e.preventDefault();
     e.stopPropagation();
 
-    const stored: string[] = [];
-    const shown: string[] = [];
-    if (e.ctrlKey) {
-      stored.push("Ctrl");
-      shown.push(isMac ? "Control" : "Ctrl");
-    }
-    if (e.altKey) {
-      stored.push("Alt");
-      shown.push(isMac ? "Option" : "Alt");
-    }
-    if (e.shiftKey) {
-      stored.push("Shift");
-      shown.push("Shift");
-    }
-    if (e.metaKey) {
-      stored.push("Super");
-      shown.push(isMac ? "Cmd" : "Super");
-    }
-
+    const step = readCombo(e, isMac);
     // Escape with nothing held cancels recording rather than being captured.
-    if (e.code === "Escape" && stored.length === 0) {
+    if (step.kind === "cancel") {
       stopRecording();
       return;
     }
-
-    const key = MODIFIER_CODES.has(e.code) ? null : codeToShortcutKey(e.code);
-
-    // Only modifiers are down so far. Show them so the user can see the
-    // recorder responding, but wait for a key that can end the combination.
-    if (key === null) {
-      setHotkeyPreview(shown.length > 0 ? `${shown.join(" + ")} + ...` : "");
+    if (step.kind === "preview") {
+      setHotkeyPreview(step.text);
       return;
     }
 
-    if (stored.length === 0) {
-      setHotkeyPreview("Hold a modifier key as well");
-      return;
-    }
-
-    const combo = [...stored, key].join("+");
+    const combo = step.combo;
     setHotkey(combo);
     setHotkeyPreview("");
     setRecordingHotkey(false);
@@ -876,6 +776,8 @@ export function Settings({ onClose }: SettingsProps) {
           )}
         </Section>
 
+        <PasteSettings isMac={isMac} />
+
         <Section title="System">
           <Row label="Start on login">
             <label className="flex items-center gap-2 cursor-pointer">
@@ -1033,45 +935,6 @@ export function Settings({ onClose }: SettingsProps) {
           />
         )}
       </AnimatePresence>
-    </div>
-  );
-}
-
-interface SectionProps {
-  title: string;
-  children: React.ReactNode;
-}
-
-function Section({ title, children }: SectionProps) {
-  return (
-    <div className="flex flex-col gap-2">
-      {/* gap-2 supplies the heading's 8px bottom margin, so it is zeroed here. */}
-      <h2 className="section-heading mb-0">{title}</h2>
-      <div
-        className="flex flex-col gap-2 px-3 py-2 rounded"
-        style={{
-          backgroundColor: "var(--surface)",
-          border: "1px solid var(--border)",
-        }}
-      >
-        {children}
-      </div>
-    </div>
-  );
-}
-
-interface RowProps {
-  label: string;
-  children: React.ReactNode;
-}
-
-function Row({ label, children }: RowProps) {
-  return (
-    <div className="flex items-center justify-between gap-3">
-      <span className="text-xs" style={{ color: "var(--text)" }}>
-        {label}
-      </span>
-      {children}
     </div>
   );
 }

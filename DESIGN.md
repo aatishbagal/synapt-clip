@@ -508,6 +508,14 @@ Three designs read the same snapshot and the keyboard model in `src/picker/keybo
 - Footer: a muted key hint written from the real shortcut ("V next, Shift back, release to paste, Esc cancel"), replaced by what happened (copied only, permission needed with Enable, failed)
 - No clips: "Nothing copied yet" and "Esc closes"
 
+### Settings rows
+
+- New sections go in their own component (`PasteSettings.tsx` holds Panel and Paste picker) and use `Section`, `Row`, `RowLabel` and `ToggleRow` from `SettingsLayout.tsx`
+- A row with a sublabel: 12px label in `--text`, 11px sublabel in `--muted` under it; the control on the right
+- Every control saves on change; a failed save puts the stored value back and shows one `error-text` line under the row
+- `Select` takes a `label` for its accessible name ("Design: Horizontal"); ArrowUp and ArrowDown open it and move through the options, Enter chooses, Escape closes and returns focus
+- Shortcut recorders read keys with `src/settings/hotkeys.ts`, pause both global shortcuts while focused, and Escape cancels
+
 ### Receive Popup
 
 - Fixed 16px from the left, right, and bottom edges of the panel, `z-index: 500`

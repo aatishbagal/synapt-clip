@@ -494,6 +494,7 @@ pub fn run() {
             commands::set_paste_picker_hotkey,
             commands::get_paste_picker_status,
             commands::picker_choose,
+            commands::paste_clip_from_panel,
             commands::picker_cancel,
             commands::picker_snapshot,
             commands::get_paste_support,

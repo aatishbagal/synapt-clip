@@ -9,7 +9,10 @@
 //! one the entrance begins from.
 
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::Duration;
+
+use crate::platform::paste::FocusTarget;
 
 use tauri::{Emitter, WebviewWindow};
 
@@ -23,9 +26,28 @@ const PAINT_DELAY: Duration = Duration::from_millis(60);
 /// window was shown again meanwhile and leave it on screen.
 static SHOW_GENERATION: AtomicU64 = AtomicU64::new(0);
 
-/// Record that the main window is being shown. Call before every show.
+/// The app that was in front when the panel was last shown, for Enter to
+/// paste back into. Memory only.
+static PANEL_FOCUS: Mutex<Option<FocusTarget>> = Mutex::new(None);
+
+/// Record that the main window is being shown. Call before every show, while
+/// the user's app is still in front.
 pub fn note_show() {
     SHOW_GENERATION.fetch_add(1, Ordering::SeqCst);
+    let focus = crate::platform::paste::remember_focus();
+    *PANEL_FOCUS.lock().unwrap_or_else(|p| p.into_inner()) = focus;
+}
+
+/// The app that was in front before the panel was last shown.
+pub fn panel_focus() -> Option<FocusTarget> {
+    *PANEL_FOCUS.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Hide the main window as [`hide`] does and wait until it is gone, so focus
+/// can be handed back to another app.
+pub async fn hide_and_wait(window: &WebviewWindow) {
+    hide(window);
+    tokio::time::sleep(PAINT_DELAY + Duration::from_millis(20)).await;
 }
 
 /// Reset the webview to its entrance start state, then hide the window.

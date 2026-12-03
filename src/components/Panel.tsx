@@ -22,6 +22,8 @@ import { ActionMenu } from "./ActionMenu";
 import { ClipEditPane } from "./ClipEditPane";
 import { RemoteBrowseView } from "./RemoteBrowseView";
 import type { PeerSnapshot } from "../types/remote";
+import type { ChooseResult } from "../types/picker";
+import { parseEnterAction, pasteResultMessage, type EnterAction, type PanelMessage } from "../panel/enterAction";
 import { AnchoredLayer, anchorFor, type RowAnchor } from "./AnchoredLayer";
 import type { SearchKeyInfo } from "./SearchBar";
 import {
@@ -93,11 +95,16 @@ export function Panel({ onOpenSettings }: PanelProps) {
   const [undoStack, setUndoStack] = useState(0);
   // Last failed action, in plain language. Every handler reports here so a
   // failure is never only a console line.
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionMessage, setActionMessage] = useState<PanelMessage | null>(null);
+  const setActionError = useCallback((text: string | null) => {
+    setActionMessage(text === null ? null : { tone: "danger", text });
+  }, []);
   const [confirmClear, setConfirmClear] = useState(false);
   const report = useCallback((err: unknown, fallback: string) => {
     setActionError(describeError(err, fallback));
-  }, []);
+  }, [setActionError]);
+  // What Enter does with the selected clip; read in the key handler.
+  const enterActionRef = useRef<EnterAction>("copy");
   const [contextMenu, setContextMenu] = useState<ContextState>(null);
   const [receivePopup, setReceivePopup] = useState<ReceivedClip | null>(null);
   const [crashReport, setCrashReport] = useState<CrashReport | null>(null);
@@ -234,6 +241,7 @@ export function Panel({ onOpenSettings }: PanelProps) {
   useEffect(() => {
     (async () => {
       const settings = await invoke<Record<string, string>>("get_settings").catch(() => null);
+      enterActionRef.current = parseEnterAction(settings?.panel_enter_action);
       if (settings?.crash_reports_enabled === "false") return;
       const report = await invoke<CrashReport | null>("check_crash_log").catch(() => null);
       if (report) setCrashReport(report);
@@ -241,10 +249,10 @@ export function Panel({ onOpenSettings }: PanelProps) {
   }, []);
 
   useEffect(() => {
-    if (!actionError) return;
-    const timer = setTimeout(() => setActionError(null), ACTION_ERROR_MS);
+    if (!actionMessage) return;
+    const timer = setTimeout(() => setActionMessage(null), ACTION_ERROR_MS);
     return () => clearTimeout(timer);
-  }, [actionError]);
+  }, [actionMessage]);
 
   // Drop the highlight once the user has had a moment to spot the clip.
   useEffect(() => {
@@ -324,6 +332,28 @@ export function Panel({ onOpenSettings }: PanelProps) {
       .then(() => invoke("hide_window"))
       .catch((err) => report(err, "Could not copy the clip. Try again."));
   }, [report]);
+
+  // Enter on a clip: copy and hide, or paste into the app that was in front,
+  // per the panel_enter_action setting. A paste that is not possible still
+  // copies, keeps the panel open and says why.
+  const enterOnClip = useCallback((id: number) => {
+    if (enterActionRef.current === "copy") {
+      copyAndHide(id);
+      return;
+    }
+    invoke<ChooseResult>("paste_clip_from_panel", { id })
+      .then((result) => setActionMessage(pasteResultMessage(result)))
+      .catch((err) => report(err, "Could not paste the clip. Try again."));
+  }, [copyAndHide, report]);
+
+  useEffect(() => {
+    const unlisten = listen<string>("settings:panel_enter_action_changed", (e) => {
+      enterActionRef.current = parseEnterAction(e.payload);
+    });
+    return () => {
+      void unlisten.then((fn) => fn());
+    };
+  }, []);
 
   const focusSearch = useCallback(() => {
     inputRef.current?.focus();
@@ -529,7 +559,7 @@ export function Panel({ onOpenSettings }: PanelProps) {
           return true;
         case "Enter":
           if (selectedId === null || index < 0) return false;
-          copyAndHide(selectedId);
+          enterOnClip(selectedId);
           return true;
         case "Tab": {
           if (bulkMode || !tabSwitchesCategory({ inputEmpty: info.query === "", altKey: e.altKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey })) {
@@ -552,7 +582,7 @@ export function Panel({ onOpenSettings }: PanelProps) {
     },
     // layers is rebuilt every render from the state listed here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [visibleKey, selectedId, bulkMode, categories, activeTab, openActions, copyAndHide, switchTab, isSearching, whatsNew, pendingDelete, confirmClear, actionMenu, contextMenu, receivePopup],
+    [visibleKey, selectedId, bulkMode, categories, activeTab, openActions, enterOnClip, switchTab, isSearching, whatsNew, pendingDelete, confirmClear, actionMenu, contextMenu, receivePopup],
   );
 
   // A hidden panel comes back without menus or confirmations left open, and
@@ -800,14 +830,18 @@ export function Panel({ onOpenSettings }: PanelProps) {
         </div>
       )}
 
-      {actionError && (
+      {actionMessage && (
         <div className="flex items-start justify-between gap-2 px-4 pb-2 shrink-0">
-          <p role="alert" className="error-text flex-1">
-            {actionError}
+          <p
+            role="alert"
+            className="error-text flex-1"
+            style={actionMessage.tone === "warning" ? { color: "var(--warning)" } : undefined}
+          >
+            {actionMessage.text}
           </p>
           <button
             type="button"
-            onClick={() => setActionError(null)}
+            onClick={() => setActionMessage(null)}
             aria-label="Dismiss message"
             className="icon-button shrink-0"
           >

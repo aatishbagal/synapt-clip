@@ -10,14 +10,37 @@ interface SelectProps {
   options: SelectOption[];
   onChange: (value: string) => void;
   disabled?: boolean;
+  /** Accessible name for the trigger, such as the row's label. */
+  label?: string;
 }
 
 /// Custom dropdown that renders its popup inside the webview so it inherits the
 /// app theme. Native <select> popups are OS-controlled and render with a white
 /// background on Linux/Windows dark themes.
-export function Select({ value, options, onChange, disabled }: SelectProps) {
+export function Select({ value, options, onChange, disabled, label }: SelectProps) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const optionRefs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  // Arrow keys move between options; the open list starts on the current one.
+  const focusOption = (index: number) => {
+    const count = options.length;
+    if (count === 0) return;
+    optionRefs.current[((index % count) + count) % count]?.focus();
+  };
+  const currentIndex = Math.max(0, options.findIndex((o) => o.value === value));
+
+  useEffect(() => {
+    if (open) focusOption(currentIndex);
+    // Only when the list opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  const close = () => {
+    setOpen(false);
+    triggerRef.current?.focus();
+  };
   const selectedLabel = options.find((o) => o.value === value)?.label ?? value;
 
   useEffect(() => {
@@ -42,9 +65,19 @@ export function Select({ value, options, onChange, disabled }: SelectProps) {
       style={{ position: "relative", display: "inline-block", minWidth: 140 }}
     >
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => !disabled && setOpen((o) => !o)}
+        onKeyDown={(e) => {
+          if (!disabled && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+            e.preventDefault();
+            setOpen(true);
+          }
+        }}
         disabled={disabled}
+        aria-label={label ? `${label}: ${selectedLabel}` : undefined}
+        aria-haspopup="listbox"
+        aria-expanded={open}
         style={{
           width: "100%",
           background: "var(--surface)",
@@ -82,6 +115,22 @@ export function Select({ value, options, onChange, disabled }: SelectProps) {
 
       {open && (
         <div
+          role="listbox"
+          aria-label={label}
+          onKeyDown={(e) => {
+            const at = optionRefs.current.findIndex((el) => el === document.activeElement);
+            if (e.key === "ArrowDown") {
+              e.preventDefault();
+              focusOption(at + 1);
+            } else if (e.key === "ArrowUp") {
+              e.preventDefault();
+              focusOption(at - 1);
+            } else if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              close();
+            }
+          }}
           style={{
             position: "absolute",
             top: "calc(100% + 4px)",
@@ -94,13 +143,18 @@ export function Select({ value, options, onChange, disabled }: SelectProps) {
             overflow: "hidden",
           }}
         >
-          {options.map((opt) => (
+          {options.map((opt, i) => (
             <button
               key={opt.value}
+              ref={(el) => {
+                optionRefs.current[i] = el;
+              }}
               type="button"
+              role="option"
+              aria-selected={opt.value === value}
               onClick={() => {
                 onChange(opt.value);
-                setOpen(false);
+                close();
               }}
               style={{
                 width: "100%",
