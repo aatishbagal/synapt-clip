@@ -16,6 +16,7 @@ import { WhatsNewModal, type WhatsNewEntry } from "./WhatsNewModal";
 import { UpdateNotice } from "./UpdateNotice";
 import { useUpdateNotice } from "../hooks/useUpdateNotice";
 import { EmptyState } from "./EmptyState";
+import { TestBuildBadge } from "./TestBuildBadge";
 import { InlineConfirm } from "./InlineConfirm";
 import { describeError } from "../utils/errors";
 import type { Category, Clip } from "../types/clip";
@@ -449,7 +450,8 @@ export function Panel({ onOpenSettings }: PanelProps) {
           </span>
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1 min-w-0">
+          <TestBuildBadge />
           {bulkMode ? (
             <>
               <button
