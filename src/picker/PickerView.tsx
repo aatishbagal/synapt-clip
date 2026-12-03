@@ -1,12 +1,13 @@
-// Functional test view for the paste picker plumbing. Prompt 5 replaces this
-// look with the horizontal, vertical and grid designs; the keyboard rules in
-// ./keyboard.ts and the commands it calls stay.
+// The paste picker: the horizontal, vertical and grid designs over one
+// snapshot and the keyboard model in ./keyboard.ts. Rust sizes the window from
+// the snapshot's layout before it is shown, so nothing here measures.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { applyTheme, type Theme } from "../App";
 import { relativeTime } from "../utils/time";
-import type { ChooseResult, PasteSupport, PickerSnapshot } from "../types/picker";
+import type { ChooseResult, PasteSupport, PickerItem, PickerSnapshot } from "../types/picker";
+import { cellPosition, designFor, itemFlags, itemLabel, keyHint, type Design } from "./design";
 import {
   initialState,
   onForward,
@@ -29,10 +30,10 @@ interface Footer {
 
 const EMPTY_STATE: KeyboardState = { count: 0, index: 0, held: "released" };
 
-function defaultFooter(snap: PickerSnapshot): Footer {
-  if (snap.paste_note) return { text: snap.paste_note, tone: "warning" };
-  return { text: "Release the keys or press Enter to paste. Esc closes.", tone: "muted" };
-}
+/** Space around the clips, less the window's 1px outline. */
+const AREA_PADDING = 7;
+/** Height of the footer line; matches `picker::window::FOOTER_HEIGHT`. */
+const FOOTER_HEIGHT = 32;
 
 function ageText(seconds: number): string {
   return relativeTime(new Date(Date.now() - seconds * 1000).toISOString());
@@ -64,7 +65,8 @@ export function PickerView() {
     snapRef.current = snap;
     setSnapshot(snap);
     setKeyboard(snap ? initialState(snap.items.length, snap.forwards, snap.held) : EMPTY_STATE);
-    setFooter(snap ? defaultFooter(snap) : null);
+    // No message: the footer shows the key hint.
+    setFooter(null);
   }, []);
 
   const choose = useCallback((index: number) => {
@@ -182,57 +184,154 @@ export function PickerView() {
       : footer?.tone === "warning"
         ? "var(--warning)"
         : "var(--muted)";
+  const footerText =
+    footer?.text ??
+    (snapshot
+      ? keyHint({
+          forwardCode: snapshot.forward_code,
+          shiftReverses: snapshot.shift_reverses,
+          held: kb.held,
+          willPaste: snapshot.auto_paste && snapshot.paste_note === null,
+          count: items.length,
+        })
+      : "");
 
   return (
     <div
       className="h-screen flex flex-col overflow-hidden rounded-lg"
       style={{ backgroundColor: "var(--bg)", border: "1px solid var(--border)" }}
     >
-      <div role="listbox" aria-label="Recent clips" className="flex-1 overflow-hidden">
-        {items.length === 0 ? (
-          <p className="px-4 py-3 text-xs" style={{ color: "var(--muted)" }}>
-            No clips to paste yet
-          </p>
+      <div className="flex-1 min-h-0" style={{ padding: AREA_PADDING }}>
+        {snapshot && items.length > 0 ? (
+          <ClipCells
+            snapshot={snapshot}
+            items={items}
+            selected={kb.index}
+            onChoose={choose}
+          />
         ) : (
-          items.map((item, i) => (
-            <div
-              key={`${snapshot?.generation ?? 0}-${i}`}
-              role="option"
-              aria-selected={i === kb.index}
-              data-selected={i === kb.index}
-              className="list-row flex items-center gap-2"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => choose(i)}
-            >
-              <span
-                className="flex-1 min-w-0 truncate text-[13px]"
-                style={{ fontFamily: "monospace", color: "var(--text)" }}
-              >
-                {item.preview}
-              </span>
-              <span className="shrink-0 text-xs" style={{ color: "var(--muted)" }}>
-                {item.pinned ? "Pinned, " : ""}
-                {item.received ? "Received, " : ""}
-                {ageText(item.age_seconds)}
-              </span>
-            </div>
-          ))
+          <p className="h-full flex items-center justify-center text-[13px]" style={{ color: "var(--muted)" }}>
+            Nothing copied yet
+          </p>
         )}
       </div>
-      {footer && (
-        <div
-          className="flex items-center gap-2 px-4 text-xs"
-          style={{ minHeight: 40, borderTop: "1px solid var(--border)", color: toneColor }}
-          role="status"
-        >
-          <span className="flex-1 min-w-0 truncate">{footer.text}</span>
-          {footer.enable && (
-            <button type="button" className="btn btn-primary" onClick={requestPermission}>
-              Enable
-            </button>
-          )}
-        </div>
-      )}
+      <div
+        className="flex items-center gap-2 px-3 text-xs shrink-0"
+        style={{ height: FOOTER_HEIGHT, borderTop: "1px solid var(--border)", color: toneColor }}
+        role="status"
+      >
+        <span className="flex-1 min-w-0 truncate" title={footerText}>
+          {footerText}
+        </span>
+        {footer?.enable && (
+          <button type="button" className="btn btn-primary" onClick={requestPermission}>
+            Enable
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+interface ClipCellsProps {
+  snapshot: PickerSnapshot;
+  items: PickerItem[];
+  selected: number;
+  onChoose: (index: number) => void;
+}
+
+/** The clips in the cells the snapshot's layout gives. */
+function ClipCells({ snapshot, items, selected, onChoose }: ClipCellsProps) {
+  const { layout } = snapshot;
+  const design = designFor(snapshot.style);
+  const gap = design.cell === "row" ? 0 : 8;
+  return (
+    <div
+      role="listbox"
+      aria-label="Recent clips"
+      aria-activedescendant={`picker-clip-${selected}`}
+      className="h-full grid content-start justify-center"
+      style={{
+        gridTemplateColumns: `repeat(${layout.columns}, ${layout.cell_width}px)`,
+        gridAutoRows: `${layout.cell_height}px`,
+        gap,
+      }}
+    >
+      {items.map((item, i) => (
+        <ClipCell
+          key={`${snapshot.generation}-${i}`}
+          id={`picker-clip-${i}`}
+          item={item}
+          design={design}
+          position={cellPosition(i, layout.columns)}
+          selected={i === selected}
+          onChoose={() => onChoose(i)}
+        />
+      ))}
+    </div>
+  );
+}
+
+interface ClipCellProps {
+  id: string;
+  item: PickerItem;
+  design: Design;
+  position: { row: number; column: number };
+  selected: boolean;
+  onChoose: () => void;
+}
+
+function ClipCell({ id, item, design, position, selected, onChoose }: ClipCellProps) {
+  const age = ageText(item.age_seconds);
+  const meta = [age, ...itemFlags(item)].join(", ");
+  const preview = (
+    <span
+      className={design.cell === "row" ? "text-[13px]" : "text-xs"}
+      style={{
+        display: "-webkit-box",
+        WebkitBoxOrient: "vertical",
+        WebkitLineClamp: design.previewLines,
+        overflow: "hidden",
+        overflowWrap: "anywhere",
+        lineHeight: design.cell === "row" ? "18px" : "16px",
+        fontFamily: item.code ? "monospace" : undefined,
+        color: "var(--text)",
+      }}
+    >
+      {item.preview}
+    </span>
+  );
+  const common = {
+    id,
+    role: "option" as const,
+    "aria-selected": selected,
+    "aria-label": itemLabel(item, age),
+    "data-selected": selected,
+    style: { gridRow: position.row, gridColumn: position.column },
+    onMouseDown: (e: React.MouseEvent) => e.preventDefault(),
+    onClick: onChoose,
+  };
+
+  if (design.cell === "row") {
+    return (
+      <div {...common} className="list-row picker-row flex items-center gap-3">
+        <span className="flex-1 min-w-0">{preview}</span>
+        <span className="shrink-0 text-xs text-right" style={{ color: "var(--muted)" }}>
+          {meta}
+        </span>
+      </div>
+    );
+  }
+  return (
+    <div
+      {...common}
+      data-scale={design.scaleSelected}
+      className="picker-card flex flex-col justify-between gap-1 min-w-0"
+    >
+      {preview}
+      <span className="truncate text-xs" style={{ color: "var(--muted)", lineHeight: "16px" }}>
+        {meta}
+      </span>
     </div>
   );
 }

@@ -102,6 +102,8 @@ pub struct PickerSnapshot {
     pub held: HeldState,
     /// Why choosing will only copy, when it will.
     pub paste_note: Option<String>,
+    /// How the clips are laid out, and the window size that fits them.
+    pub layout: window::PickerLayout,
 }
 
 /// The `KeyboardEvent.code` of a stored shortcut's main key, such as `KeyV`.
@@ -228,6 +230,7 @@ async fn open(app: &AppHandle, token: Option<String>, timestamp: u32) -> Result<
         .map_err(|e| format!("could not read clips: {e}"))?;
     let (entries, items) = items::build_items(clips, &rules, chrono::Utc::now());
     let item_count = items.len();
+    let layout = window::picker_layout(settings.style, item_count);
 
     let window = window::ensure(app)?;
     let support = crate::platform::paste::support();
@@ -248,6 +251,7 @@ async fn open(app: &AppHandle, token: Option<String>, timestamp: u32) -> Result<
             auto_paste: settings.auto_paste,
             held,
             paste_note,
+            layout,
         };
         s.entries = entries;
         s.snapshot = Some(snapshot.clone());
@@ -257,7 +261,7 @@ async fn open(app: &AppHandle, token: Option<String>, timestamp: u32) -> Result<
         tracing::debug!("picker: could not send the list yet: {e}");
     }
 
-    let (width, height) = window::picker_size(settings.style, settings.count);
+    let (width, height) = (layout.width, layout.height);
     let spot = window::spot_for(&settings);
     let shown = window.clone();
     app.run_on_main_thread(move || {

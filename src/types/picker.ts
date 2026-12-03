@@ -11,6 +11,18 @@ export interface PickerItem {
   pinned: boolean;
   /** Whether the clip came from another device. */
   received: boolean;
+  /** Whether the clip is in the "Code" category, shown in monospace. */
+  code: boolean;
+}
+
+/** Cells and window size for the clips shown. Mirrors `picker::window::PickerLayout`. */
+export interface PickerLayout {
+  width: number;
+  height: number;
+  columns: number;
+  rows: number;
+  cell_width: number;
+  cell_height: number;
 }
 
 /** What the picker gets when it opens. Mirrors `picker::PickerSnapshot`. */
@@ -33,6 +45,8 @@ export interface PickerSnapshot {
   held: "held" | "released" | "unknown";
   /** Why choosing will only copy, when it will. */
   paste_note: string | null;
+  /** How the clips are laid out; the window is already this size. */
+  layout: PickerLayout;
 }
 
 /** Whether automatic paste works. Mirrors `platform::paste::PasteSupport`. */

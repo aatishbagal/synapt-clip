@@ -11,6 +11,9 @@ use crate::storage::Clip;
 /// Longest preview sent to the window, in characters.
 pub const PREVIEW_MAX_CHARS: usize = 300;
 
+/// The stored category of clips detected as code.
+const CODE_CATEGORY: &str = "Code";
+
 /// Marker appended to a preview that was cut short.
 const PREVIEW_CUT: &str = "...";
 
@@ -36,6 +39,8 @@ pub struct PickerItem {
     pub pinned: bool,
     /// Whether the clip came from another device.
     pub received: bool,
+    /// Whether the clip is in the "Code" category, shown in monospace.
+    pub code: bool,
 }
 
 /// One clip as Rust keeps it for the open picker. Memory only.
@@ -123,6 +128,7 @@ pub fn build_items(
             age_seconds: age_seconds(&clip.created_at, now),
             pinned: clip.pinned,
             received: is_received(&clip),
+            code: clip.category.as_deref() == Some(CODE_CATEGORY),
         });
         entries.push(SnapshotEntry { id: clip.id, content: clip.content });
     }
@@ -194,8 +200,19 @@ mod tests {
         assert_eq!(ids(rules(5, true, true)), vec![3, 2, 1]);
 
         let (_, items) = build_items(all, &rules(5, true, true), now());
+        assert!(items.iter().all(|i| !i.code));
         assert!(items[0].pinned && !items[0].received);
         assert!(items[1].received && !items[1].pinned);
+    }
+
+    #[test]
+    fn code_category_is_flagged() {
+        let mut code = clip(2, "fn main() {}");
+        code.category = Some("Code".into());
+        let mut link = clip(1, "https://x.y");
+        link.category = Some("Links".into());
+        let (_, items) = build_items(vec![code, link], &rules(5, false, false), now());
+        assert_eq!(items.iter().map(|i| i.code).collect::<Vec<_>>(), vec![true, false]);
     }
 
     #[test]

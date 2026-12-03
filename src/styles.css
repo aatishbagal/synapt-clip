@@ -356,6 +356,38 @@ html[data-window="panel"] body {
     border-left-color: var(--accent);
   }
 
+  /* Paste picker cells. Selection is the selected fill plus the focus ring,
+     never a shadow or a border; the horizontal design also grows a little. */
+  .picker-card {
+    padding: 8px;
+    border-radius: 6px;
+    background-color: var(--surface);
+    cursor: pointer;
+    transition:
+      background-color var(--duration-micro) var(--ease-standard),
+      transform var(--duration-short) var(--ease-standard);
+  }
+
+  .picker-card:hover {
+    background-color: var(--surface-hover);
+  }
+
+  .picker-card[data-selected="true"] {
+    background-color: var(--surface-hover);
+    outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent);
+    outline-offset: 1px;
+  }
+
+  .picker-card[data-scale="true"][data-selected="true"] {
+    transform: scale(1.04);
+  }
+
+  /* Vertical design rows: 56px tall, so a little less padding than the list. */
+  .picker-row {
+    min-height: 0;
+    padding: 8px 16px;
+  }
+
   .empty-state {
     display: flex;
     flex: 1;
