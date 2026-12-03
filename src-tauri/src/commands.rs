@@ -357,9 +357,13 @@ pub async fn set_setting(
     {
         return Err(format!("window_screen must be cursor or primary, not {value:?}"));
     }
+    crate::picker::settings::validate_generic(&key, &value)?;
     if key == "hotkey" {
         if crate::hotkey::uses_portal() {
             return Err("Change this shortcut through desktop shortcut settings".into());
+        }
+        if crate::hotkey::shortcuts_equal(&value, &crate::picker::settings::cached().hotkey) {
+            return Err("This shortcut already opens the paste picker".into());
         }
         crate::hotkey::register_hotkey(&app, &value).await?;
     }
@@ -402,6 +406,10 @@ pub async fn set_setting(
         }
         "hotkey" => {
             let _ = app.emit("settings:hotkey_changed", &value);
+        }
+        k if crate::picker::settings::is_picker_key(k) => {
+            crate::picker::settings::update_cached(k, &value);
+            let _ = app.emit("settings:paste_picker_changed", crate::picker::settings::cached());
         }
         _ => {}
     }
@@ -455,10 +463,11 @@ pub async fn pause_hotkey(app: AppHandle) -> Result<(), String> {
     crate::hotkey::unregister_hotkey(&app)
 }
 
-/// Re-register the stored hotkey after the recorder closes.
+/// Re-register the stored panel and paste picker hotkeys after the recorder
+/// closes.
 ///
-/// Reads the preference back from the database rather than trusting the caller,
-/// so a cancelled recording restores exactly what was in effect before.
+/// Reads the preferences back from the database rather than trusting the
+/// caller, so a cancelled recording restores exactly what was in effect before.
 #[tauri::command]
 pub async fn resume_hotkey(
     app: AppHandle,
@@ -470,7 +479,119 @@ pub async fn resume_hotkey(
         .await
         .map_err(|e| e.to_string())?
         .unwrap_or_else(|| crate::hotkey::DEFAULT_HOTKEY.to_string());
-    crate::hotkey::register_hotkey(&app, &hotkey).await
+    let picker = state
+        .db
+        .get_setting(crate::picker::settings::HOTKEY_KEY)
+        .await
+        .map_err(|e| e.to_string())?
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| crate::picker::settings::DEFAULT_HOTKEY.to_string());
+    crate::hotkey::resume_all(&app, &hotkey, &picker).await
+}
+
+/// Every paste picker preference, with defaults for unset values.
+#[tauri::command]
+pub fn get_paste_picker_settings() -> crate::picker::settings::PickerSettings {
+    crate::picker::settings::cached()
+}
+
+/// Change the paste picker shortcut. It is registered before it is saved, so on
+/// any failure the previous shortcut stays active and stored.
+#[tauri::command]
+pub async fn set_paste_picker_hotkey(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    hotkey: String,
+) -> Result<(), crate::hotkey::HotkeyError> {
+    use crate::hotkey::{HotkeyError, HotkeyErrorKind};
+    use crate::picker::settings::HOTKEY_KEY;
+
+    if crate::hotkey::uses_portal() {
+        return Err(HotkeyError::new(
+            HotkeyErrorKind::RegistrationFailed,
+            "Change this shortcut through desktop shortcut settings",
+        ));
+    }
+    let panel = state
+        .db
+        .get_setting("hotkey")
+        .await
+        .map_err(|e| HotkeyError::new(HotkeyErrorKind::RegistrationFailed, e.to_string()))?
+        .unwrap_or_else(|| crate::hotkey::DEFAULT_HOTKEY.to_string());
+    let hotkey = crate::hotkey::validate_picker_hotkey(&hotkey, &panel)?;
+    let previous = crate::picker::settings::cached().hotkey;
+    crate::hotkey::register_picker_hotkey(&app, &hotkey)
+        .await
+        .map_err(|e| HotkeyError::new(HotkeyErrorKind::RegistrationFailed, e))?;
+    if let Err(e) = state.db.set_setting(HOTKEY_KEY, &hotkey).await {
+        // Keep the OS binding in step with what is stored.
+        if let Err(restore) = crate::hotkey::register_picker_hotkey(&app, &previous).await {
+            tracing::warn!("hotkey: could not restore the paste picker shortcut: {restore}");
+        }
+        return Err(HotkeyError::new(
+            HotkeyErrorKind::RegistrationFailed,
+            format!("Could not save the shortcut: {e}"),
+        ));
+    }
+    crate::picker::settings::update_cached(HOTKEY_KEY, &hotkey);
+    let _ = app.emit("settings:paste_picker_changed", crate::picker::settings::cached());
+    Ok(())
+}
+
+/// Choose the clip at `index` in the open picker's list. The index is resolved
+/// against the list kept in Rust; the window never sends clip text.
+#[tauri::command]
+pub async fn picker_choose(
+    app: AppHandle,
+    index: usize,
+) -> Result<crate::picker::ChooseResult, String> {
+    crate::picker::choose(&app, index).await
+}
+
+/// Close the picker without choosing.
+#[tauri::command]
+pub fn picker_cancel(app: AppHandle) {
+    crate::picker::cancel(&app, true);
+}
+
+/// The list for the current open, for a picker window that has just loaded.
+#[tauri::command]
+pub fn picker_snapshot() -> Option<crate::picker::PickerSnapshot> {
+    crate::picker::current_snapshot()
+}
+
+/// Whether automatic paste works in this session. Never shows a prompt.
+#[tauri::command]
+pub fn get_paste_support() -> crate::platform::paste::PasteSupport {
+    crate::platform::paste::support()
+}
+
+/// Show the system permission prompt that automatic paste needs. Only called
+/// when the user asks; nothing prompts at startup. On macOS it also opens the
+/// Accessibility page of System Settings, because macOS shows its own prompt
+/// only once per app.
+#[tauri::command]
+pub fn request_paste_permission(app: AppHandle) -> crate::platform::paste::PasteSupport {
+    let support = crate::platform::paste::request_permission();
+    #[cfg(target_os = "macos")]
+    if support.needs_permission && !support.permission_granted {
+        use tauri_plugin_opener::OpenerExt;
+        if let Err(e) = app.opener().open_url(
+            crate::platform::paste::macos::ACCESSIBILITY_SETTINGS_URL,
+            None::<&str>,
+        ) {
+            tracing::warn!("paste: could not open the Accessibility settings: {e}");
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+    support
+}
+
+/// Whether the paste picker shortcut is registered, and why not when it is not.
+#[tauri::command]
+pub fn get_paste_picker_status(app: AppHandle) -> crate::picker::PickerStatus {
+    crate::picker::status_from(crate::hotkey::slot_info(&app, crate::hotkey::HotkeySlot::Picker))
 }
 
 /// Report whether the configured global hotkey is currently registered with the OS.

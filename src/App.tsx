@@ -6,9 +6,10 @@ import { Panel } from "./components/Panel";
 import { Settings } from "./components/Settings";
 import { Onboarding } from "./components/Onboarding";
 
-type Theme = "dark" | "light" | "system";
+export type Theme = "dark" | "light" | "system";
 
-function applyTheme(theme: Theme) {
+/** Set data-theme on the document, resolving "system" to light or dark. */
+export function applyTheme(theme: Theme) {
   const resolved =
     theme === "system"
       ? window.matchMedia("(prefers-color-scheme: light)").matches

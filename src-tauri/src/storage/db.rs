@@ -210,6 +210,30 @@ impl Db {
         Ok(rows.into_iter().map(EncodedClip).collect())
     }
 
+    /// The newest live text clips for the paste picker, newest first, leaving
+    /// out pinned and received clips unless asked. Read only.
+    pub async fn get_picker_clips(
+        &self,
+        limit: i64,
+        include_pinned: bool,
+        include_received: bool,
+    ) -> Result<Vec<Clip>, DbError> {
+        let sql = format!(
+            "SELECT {CLIP_COLUMNS} FROM clips \
+             WHERE deleted_at IS NULL AND content_type = 'text' \
+               AND (? OR pinned = 0) \
+               AND (? OR source_app IS NULL OR source_app != 'synapt') \
+             ORDER BY created_at DESC, id DESC LIMIT ?"
+        );
+        let rows = sqlx::query_as::<_, ClipRow>(&sql)
+            .bind(include_pinned)
+            .bind(include_received)
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await?;
+        rows.into_iter().map(|r| r.decode()).collect()
+    }
+
     /// The connection pool, for tests that inspect or arrange rows directly.
     #[cfg(test)]
     pub fn pool(&self) -> &SqlitePool {

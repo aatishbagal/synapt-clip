@@ -132,3 +132,37 @@ pub fn set_window_top_left_sync(window: &tauri::WebviewWindow, x: f64, y: f64) -
     }
     Ok(())
 }
+
+/// NSWindowCollectionBehaviorCanJoinAllSpaces.
+const CAN_JOIN_ALL_SPACES: usize = 1 << 0;
+/// NSWindowCollectionBehaviorIgnoresCycle: not in the Cmd+` window cycle.
+const IGNORES_CYCLE: usize = 1 << 6;
+/// NSWindowCollectionBehaviorFullScreenAuxiliary: may appear over full-screen apps.
+const FULL_SCREEN_AUXILIARY: usize = 1 << 8;
+/// NSStatusWindowLevel, above normal and floating windows.
+const STATUS_WINDOW_LEVEL: isize = 25;
+
+/// Let an overlay window appear on every Space and over full-screen apps, above
+/// floating windows, and keep it out of the window cycle. Must run on the main
+/// thread.
+// The `objc` crate's `msg_send!` macro expands a `cfg(feature = "cargo-clippy")`
+// check that clippy's stable check-cfg lint doesn't recognize; this is upstream, not ours.
+#[allow(unexpected_cfgs)]
+pub fn configure_overlay_window(window: &tauri::WebviewWindow) -> Result<(), String> {
+    use objc::runtime::Object;
+    use objc::{msg_send, sel, sel_impl};
+
+    if unsafe { pthread_main_np() } == 0 {
+        return Err("not on the main thread".to_string());
+    }
+    let ns_window = window.ns_window().map_err(|e| e.to_string())? as *mut Object;
+    if ns_window.is_null() {
+        return Err("no native window".to_string());
+    }
+    let behavior = CAN_JOIN_ALL_SPACES | IGNORES_CYCLE | FULL_SCREEN_AUXILIARY;
+    unsafe {
+        let _: () = msg_send![ns_window, setCollectionBehavior: behavior];
+        let _: () = msg_send![ns_window, setLevel: STATUS_WINDOW_LEVEL];
+    }
+    Ok(())
+}

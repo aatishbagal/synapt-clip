@@ -2,6 +2,7 @@ pub mod autostart;
 pub mod detect;
 #[cfg(target_os = "macos")]
 pub mod macos;
+pub mod paste;
 
 pub use detect::{detect_backend, ClipboardBackend};
 

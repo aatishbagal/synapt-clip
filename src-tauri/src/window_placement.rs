@@ -202,7 +202,81 @@ pub fn position_settings_with_panel(settings: &tauri::WebviewWindow, panel: Opti
     }
 }
 
-/// The window's outer size in logical points.
+/// Logical gap between the paste picker and the screen edge or the cursor.
+pub const PICKER_MARGIN: f64 = 24.0;
+
+/// What the picker show path should do with the window position.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PickerPlacement {
+    /// Place it on the screen chosen by `window_screen`, at the spot.
+    Place(ScreenMode),
+    /// Leave it alone: the session does not let apps place windows.
+    Skip,
+}
+
+/// Decide the picker placement. Unlike the panel, primary mode still places
+/// the picker (on the primary screen), because its spot is not the centre.
+pub fn decide_picker(mode: ScreenMode, support: &PlacementSupport) -> PickerPlacement {
+    if support.supported {
+        PickerPlacement::Place(mode)
+    } else {
+        PickerPlacement::Skip
+    }
+}
+
+/// Move the paste picker to `spot` on the screen chosen by the `window_screen`
+/// setting, before it is shown. On Wayland nothing is moved; if the lookup
+/// fails the picker is centred on its current screen.
+pub fn position_picker_before_show(
+    window: &tauri::WebviewWindow,
+    spot: placement::Spot,
+    size: LogicalSize,
+) {
+    match decide_picker(cached_mode(), &current_support()) {
+        PickerPlacement::Skip => {
+            tracing::debug!("placement: picker position left to the compositor");
+        }
+        PickerPlacement::Place(mode) => {
+            if let Err(reason) = place_picker(window, mode, spot, size) {
+                tracing::debug!("placement: centring the picker instead: {reason}");
+                if let Err(e) = window.center() {
+                    tracing::debug!("placement: could not centre the picker: {e}");
+                }
+            }
+        }
+    }
+}
+
+fn place_picker(
+    window: &tauri::WebviewWindow,
+    mode: ScreenMode,
+    spot: placement::Spot,
+    size: LogicalSize,
+) -> Result<(), String> {
+    let monitors = window.available_monitors().map_err(|e| format!("monitors: {e}"))?;
+    let primary = window.primary_monitor().map_err(|e| format!("primary monitor: {e}"))?;
+    let infos: Vec<MonitorInfo> =
+        monitors.iter().map(|m| to_monitor_info(m, primary.as_ref())).collect();
+    let primary_scale = primary.as_ref().map(|p| p.scale_factor()).unwrap_or(1.0);
+    // A missing cursor only matters for cursor mode and the near-cursor spot,
+    // which both fall back to the primary screen's bottom centre.
+    let cursor = window
+        .cursor_position()
+        .ok()
+        .map(|c| cursor_point(c.x, c.y, primary_scale));
+    let (frame, _) = placement::place_window_at(
+        &infos,
+        cursor,
+        mode,
+        size,
+        spot,
+        PICKER_MARGIN,
+    )
+    .ok_or_else(|| "no monitors reported".to_string())?;
+    move_window(window, frame)
+}
+
+/// The window's outer size in logical points./// The window's outer size in logical points.
 fn logical_outer_size(window: &tauri::WebviewWindow) -> Result<LogicalSize, String> {
     let scale = window.scale_factor().map_err(|e| format!("scale: {e}"))?;
     let outer = window.outer_size().map_err(|e| format!("size: {e}"))?;
@@ -319,6 +393,47 @@ mod tests {
         assert_eq!(decide(ScreenMode::Primary, &yes), PlacementDecision::Keep);
         assert_eq!(decide(ScreenMode::Cursor, &no), PlacementDecision::Keep);
         assert_eq!(decide(ScreenMode::Primary, &no), PlacementDecision::Keep);
+    }
+
+    #[test]
+    fn picker_places_in_both_modes_but_never_on_wayland() {
+        let yes = support_for(false);
+        let no = support_for(true);
+        assert_eq!(decide_picker(ScreenMode::Cursor, &yes), PickerPlacement::Place(ScreenMode::Cursor));
+        assert_eq!(decide_picker(ScreenMode::Primary, &yes), PickerPlacement::Place(ScreenMode::Primary));
+        assert_eq!(decide_picker(ScreenMode::Cursor, &no), PickerPlacement::Skip);
+        assert_eq!(decide_picker(ScreenMode::Primary, &no), PickerPlacement::Skip);
+    }
+
+    #[test]
+    fn picker_frame_on_a_secondary_logical_monitor() {
+        // The glue feeds logical points with a scale of 1.0 outside Windows.
+        let infos = [
+            MonitorInfo {
+                bounds: Rect { x: 0, y: 0, width: 1728, height: 1117 },
+                work_area: Rect { x: 0, y: 38, width: 1728, height: 1079 },
+                scale_factor: 1.0,
+                is_primary: true,
+            },
+            MonitorInfo {
+                bounds: Rect { x: 1728, y: -200, width: 2560, height: 1440 },
+                work_area: Rect { x: 1728, y: -175, width: 2560, height: 1415 },
+                scale_factor: 1.0,
+                is_primary: false,
+            },
+        ];
+        let size = LogicalSize { width: 720.0, height: 220.0 };
+        let (frame, chosen) = placement::place_window_at(
+            &infos,
+            Some(Point { x: 2000, y: 100 }),
+            ScreenMode::Cursor,
+            size,
+            placement::Spot::BottomCenter,
+            PICKER_MARGIN,
+        )
+        .expect("placement");
+        assert!(!chosen.is_primary);
+        assert_eq!(frame, Rect { x: 1728 + 920, y: -175 + 1415 - 220 - 24, width: 720, height: 220 });
     }
 
     #[test]

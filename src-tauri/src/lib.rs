@@ -7,6 +7,7 @@ mod edit;
 mod entrance;
 mod dsa;
 mod hotkey;
+mod picker;
 mod platform;
 mod search;
 mod share;
@@ -187,6 +188,10 @@ pub fn run() {
             .await
             .unwrap_or(None)
             .unwrap_or_else(|| hotkey::DEFAULT_HOTKEY.to_string());
+        match db.get_all_settings().await {
+            Ok(all) => picker::settings::set_cached(picker::settings::PickerSettings::from_map(&all)),
+            Err(e) => tracing::warn!("Failed to load paste picker settings, using defaults: {e}"),
+        }
         (db, clips, hotkey_val)
     });
 
@@ -342,6 +347,17 @@ pub fn run() {
                 if let Err(error) = hotkey::register_hotkey(&hotkey_app, &startup_hotkey).await {
                     tracing::warn!("hotkey: registration failed: {error}");
                 }
+                // The picker shortcut is optional: a failure never stops the
+                // app or the panel shortcut.
+                let picker_hotkey = picker::settings::cached().hotkey;
+                hotkey::set_desired(hotkey::HotkeySlot::Picker, &picker_hotkey);
+                if hotkey::shortcuts_equal(&picker_hotkey, &startup_hotkey) {
+                    tracing::warn!("hotkey: paste picker shortcut equals the panel shortcut, not registering it");
+                } else if let Err(error) =
+                    hotkey::register_picker_hotkey(&hotkey_app, &picker_hotkey).await
+                {
+                    tracing::warn!("hotkey: paste picker registration failed: {error}");
+                }
             });
 
             let backend = platform::detect_backend();
@@ -474,6 +490,14 @@ pub fn run() {
             commands::configure_hotkey,
             commands::pause_hotkey,
             commands::resume_hotkey,
+            commands::get_paste_picker_settings,
+            commands::set_paste_picker_hotkey,
+            commands::get_paste_picker_status,
+            commands::picker_choose,
+            commands::picker_cancel,
+            commands::picker_snapshot,
+            commands::get_paste_support,
+            commands::request_paste_permission,
             clipboard::gch::get_gch_status,
             platform::detect::get_backend_status,
             commands::open_settings,
