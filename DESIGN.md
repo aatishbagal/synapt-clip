@@ -215,13 +215,14 @@ them instead of re-creating these styles inline.
 | `.section-heading` | Section Heading |
 | `.empty-state`, `.empty-state-title`, `.empty-state-detail` | Empty State (via the `EmptyState` component) |
 | `.error-text` | One-line plain-language error next to the action that failed |
+| `.menu`, `.menu-item` (+ `-danger`, `-muted`, `data-active`), `.menu-separator` | Context menu and action menu |
 
 A global `:focus-visible` rule draws a 2px `--accent` ring at 60% with a 1px offset, so
 keyboard focus is always visible and mouse clicks never show it. Tailwind's default
 `transition` timing is set to `--ease-standard` / 150ms in `tailwind.config.js`.
 
-Remaining difference: list rows still use selection-follows-hover (`onMouseEnter` moves
-the keyboard selection), so hover and selection look the same.
+Hover never moves the keyboard selection: hover is a fill only, and the selected row
+adds the 2px accent bar, so the two stay apart.
 
 ## Error Messages
 
@@ -445,6 +446,26 @@ Implemented by `InlineConfirm` with `tone="danger"` (destructive confirm) or the
 - Items `px-3 py-1.5` 12px; hover `--surface-hover`
 
 No shadow. Items are buttons; the Assign Category submenu opens on hover, click or Enter, and Escape closes the menu.
+Both menus use the `.menu` and `.menu-item` classes. The keyboard highlight (`data-active`)
+is the selected-row look: `--surface-hover` fill plus the 2px `--accent` bar on the left.
+
+### Action Menu
+
+- Opened with ArrowRight on the selected clip row (caret at the end of the search text), directly under the row, or above it when the panel's bottom edge is too close (`AnchoredLayer`)
+- Items: Copy to clipboard, View and edit, Send via Synapt (only with Synapt running and a device online; a device list opens to the right when more than one is online), Delete
+- The search field keeps focus; the menu takes the arrow keys, Enter and Escape while it is open and the field announces the highlighted item through `aria-activedescendant`
+- ArrowUp and ArrowDown wrap, Enter runs, ArrowLeft or Escape closes the topmost level
+
+### Panel keyboard
+
+The rules live in `src/panel/panelKeys.ts` (unit tested). The search field keeps focus
+while the arrows move the selection; ArrowUp on the first row returns to the field. Enter
+copies the selected clip and hides the panel; a click copies and keeps it open. Tab and
+Shift+Tab switch categories from an empty search field and do not wrap, so Tab past the
+last category (or Shift+Tab on All) moves focus on as usual. Escape closes the topmost
+layer only: What's New, the guide, a confirmation, a menu, a pane, the receive popup,
+the search text, then the panel. The receive popup leaves Enter and Escape to any layer
+above it. Every single-clip delete asks first with `InlineConfirm` under its row; Undo stays.
 
 ### Receive Popup
 

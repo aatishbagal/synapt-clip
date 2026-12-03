@@ -4,6 +4,11 @@ import type { Clip } from "../types/clip";
 import { buildHighlightSegments } from "../utils/highlight";
 import { relativeTime } from "../utils/time";
 
+/** DOM id of a clip's row, for aria-activedescendant and scrolling. */
+export function clipRowId(id: number): string {
+  return `clip-row-${id}`;
+}
+
 interface ClipCardProps {
   clip: Clip;
   onCopy: (id: number) => void;
@@ -99,11 +104,16 @@ export function ClipCard({
 
   return (
     <div
+      id={clipRowId(clip.id)}
+      data-clip-id={clip.id}
       onClick={handleCardClick}
       onContextMenu={handleContextMenu}
       data-selected={highlighted}
       aria-selected={highlighted}
       role="option"
+      // Named by its text and age, not by the tooltip, so moving the
+      // selection announces which clip it is on.
+      aria-label={`${text.slice(0, 120)}${extraLines > 0 ? `, ${extraLines} more lines` : ""}, ${relativeTime(clip.created_at)}`}
       title={bulkMode ? undefined : "Click to copy. Right-click for more actions."}
       className="list-row flex items-center gap-2"
     >

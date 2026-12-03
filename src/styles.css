@@ -387,6 +387,60 @@ html[data-window="panel"] body {
     font-size: 12px;
     line-height: 16px;
   }
+
+  /* Menus (context menu and action menu): --surface, 1px border, 4px radius. */
+  .menu {
+    min-width: 180px;
+    background-color: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    color: var(--text);
+  }
+
+  /* Menu item: hover and the keyboard highlight share --surface-hover. */
+  .menu-item {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 12px 6px 10px;
+    font-size: 12px;
+    line-height: 16px;
+    text-align: left;
+    color: var(--text);
+    background-color: transparent;
+    border-left: 2px solid transparent;
+    transition: background-color var(--duration-micro) var(--ease-standard);
+  }
+
+  .menu-item:hover:not(:disabled) {
+    background-color: var(--surface-hover);
+  }
+
+  /* The keyboard highlight reads like a selected clip row: fill plus the
+     2px accent bar, so it stays visible where the fill alone is faint. */
+  .menu-item[data-active="true"] {
+    background-color: var(--surface-hover);
+    border-left-color: var(--accent);
+  }
+
+  .menu-item:disabled {
+    opacity: 0.4;
+    pointer-events: none;
+  }
+
+  .menu-item-danger {
+    color: var(--danger);
+  }
+
+  .menu-item-muted {
+    color: var(--muted);
+  }
+
+  .menu-separator {
+    border-top: 1px solid var(--border);
+  }
 }
 
 /* Experimental UI scope. Overrides for the UI in development live here so they

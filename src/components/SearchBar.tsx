@@ -2,6 +2,15 @@ import { useRef, useEffect, useState, useCallback } from "react";
 import { Search, X, Loader2 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import type { SearchResult } from "../types/search";
+import { caretAtEnd } from "../panel/panelKeys";
+
+/** What the panel needs to know to decide what a key in the field means. */
+export interface SearchKeyInfo {
+  /** The text in the field, as typed. */
+  query: string;
+  /** Whether the caret is at the end with nothing selected. */
+  caretAtEnd: boolean;
+}
 
 interface SearchBarProps {
   onResults: (results: SearchResult[], query: string) => void;
@@ -9,19 +18,43 @@ interface SearchBarProps {
   onEscape: () => void;
   /** Called when a search fails, so the panel can explain it. */
   onError?: (err: unknown) => void;
+  /**
+   * Asked first about every key. Returns true when the panel handled it, so
+   * the field does nothing more with it.
+   */
+  onKey?: (e: React.KeyboardEvent<HTMLInputElement>, info: SearchKeyInfo) => boolean;
+  /** The field, so the panel can give focus back to it. */
+  inputRef?: React.RefObject<HTMLInputElement>;
+  /** Id of the selected row, announced while focus stays in the field. */
+  activeDescendant?: string;
+  /** Id of the list the field drives. */
+  controls?: string;
 }
 
 const DEBOUNCE_MS = 150;
 
-export function SearchBar({ onResults, onClear, onEscape, onError }: SearchBarProps) {
-  const inputRef = useRef<HTMLInputElement>(null);
+export function SearchBar({
+  onResults,
+  onClear,
+  onEscape,
+  onError,
+  onKey,
+  inputRef: externalRef,
+  activeDescendant,
+  controls,
+}: SearchBarProps) {
+  const ownRef = useRef<HTMLInputElement>(null);
+  const inputRef = externalRef ?? ownRef;
+  // Bumped on every search and every clear. A result is used only if no newer
+  // search or clear happened while it was on its way.
+  const requestRef = useRef(0);
   const timeoutRef = useRef<number | null>(null);
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     inputRef.current?.focus();
-  }, []);
+  }, [inputRef]);
 
   useEffect(() => {
     return () => {
@@ -34,6 +67,7 @@ export function SearchBar({ onResults, onClear, onEscape, onError }: SearchBarPr
   const runSearch = useCallback(
     (value: string) => {
       const trimmed = value.trim();
+      const request = ++requestRef.current;
       if (trimmed === "") {
         onClear();
         setLoading(false);
@@ -42,13 +76,13 @@ export function SearchBar({ onResults, onClear, onEscape, onError }: SearchBarPr
       setLoading(true);
       invoke<SearchResult[]>("search_clips", { query: trimmed })
         .then((results) => {
-          onResults(results, trimmed);
+          if (request === requestRef.current) onResults(results, trimmed);
         })
         .catch((err: unknown) => {
-          onError?.(err);
+          if (request === requestRef.current) onError?.(err);
         })
         .finally(() => {
-          setLoading(false);
+          if (request === requestRef.current) setLoading(false);
         });
     },
     [onClear, onResults, onError],
@@ -70,15 +104,23 @@ export function SearchBar({ onResults, onClear, onEscape, onError }: SearchBarPr
 
   const handleClear = useCallback(() => {
     setQuery("");
+    requestRef.current += 1;
+    setLoading(false);
     if (timeoutRef.current !== null) {
       window.clearTimeout(timeoutRef.current);
     }
     onClear();
     inputRef.current?.focus();
-  }, [onClear]);
+  }, [onClear, inputRef]);
 
   const handleKeyDown = useCallback(
-    (e: React.KeyboardEvent) => {
+    (e: React.KeyboardEvent<HTMLInputElement>) => {
+      if (e.nativeEvent.isComposing) return;
+      const el = e.currentTarget;
+      if (onKey?.(e, { query, caretAtEnd: caretAtEnd(el.value, el.selectionStart, el.selectionEnd) })) {
+        e.preventDefault();
+        return;
+      }
       if (e.key === "Escape") {
         e.preventDefault();
         if (query) {
@@ -88,7 +130,7 @@ export function SearchBar({ onResults, onClear, onEscape, onError }: SearchBarPr
         }
       }
     },
-    [query, handleClear, onEscape],
+    [query, handleClear, onEscape, onKey],
   );
 
   // Header and search share one --bg surface; the field itself is the
@@ -104,6 +146,11 @@ export function SearchBar({ onResults, onClear, onEscape, onError }: SearchBarPr
           onChange={handleChange}
           onKeyDown={handleKeyDown}
           aria-label="Search clips"
+          role="combobox"
+          aria-expanded={controls !== undefined}
+          aria-controls={controls}
+          aria-activedescendant={activeDescendant}
+          aria-autocomplete="list"
           placeholder="Search clips..."
           className="flex-1 min-w-0 bg-transparent text-sm outline-none"
           style={{ color: "var(--text)" }}

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { motion } from "motion/react";
 import { SPRING_GENTLE } from "../animations";
+import { usePeerSend } from "../hooks/usePeerSend";
 import type { Category, Clip } from "../types/clip";
 import type { SynaptPeer } from "../types/synapt";
 
@@ -19,16 +20,6 @@ interface ContextMenuProps {
   onSendToDevice?: (peerId: string) => Promise<void>;
 }
 
-type PeerSendStatus = "idle" | "sending" | "sent" | "failed";
-
-const MENU_BG = "var(--surface)";
-const MENU_BORDER = "var(--border)";
-const MENU_HOVER = "var(--surface-hover)";
-const TEXT = "var(--text)";
-const MUTED = "var(--muted)";
-const DANGER = "var(--danger)";
-const INPUT_BG = "var(--bg)";
-
 export function ContextMenu({
   x,
   y,
@@ -45,10 +36,7 @@ export function ContextMenu({
   const ref = useRef<HTMLDivElement>(null);
   const [showSubmenu, setShowSubmenu] = useState(false);
   const [newCategory, setNewCategory] = useState("");
-  const [sendStatus, setSendStatus] = useState<Record<string, PeerSendStatus>>(
-    {},
-  );
-  const [sentPeers, setSentPeers] = useState<Set<string>>(new Set());
+  const { onlinePeers, send, label, statusOf } = usePeerSend(peers ?? [], onSendToDevice);
   // System categories the user has switched off. They stay listed so the set of
   // categories does not shift around, but cannot be assigned by hand.
   const [disabledSystem, setDisabledSystem] = useState<Set<string>>(new Set());
@@ -70,35 +58,7 @@ export function ContextMenu({
     };
   }, [categories]);
 
-  const onlinePeers = (peers ?? []).filter(
-    (p) => p.online && !sentPeers.has(p.id),
-  );
   const showSendSection = onlinePeers.length > 0 && !!onSendToDevice;
-
-  const handleSendToDevice = async (peerId: string) => {
-    if (!onSendToDevice) return;
-    setSendStatus((prev) => ({ ...prev, [peerId]: "sending" }));
-    try {
-      await onSendToDevice(peerId);
-      setSendStatus((prev) => ({ ...prev, [peerId]: "sent" }));
-      setTimeout(() => {
-        setSentPeers((prev) => new Set(prev).add(peerId));
-      }, 1200);
-    } catch {
-      setSendStatus((prev) => ({ ...prev, [peerId]: "failed" }));
-      setTimeout(() => {
-        setSendStatus((prev) => ({ ...prev, [peerId]: "idle" }));
-      }, 3000);
-    }
-  };
-
-  const peerLabel = (peer: SynaptPeer): string => {
-    const status = sendStatus[peer.id] ?? "idle";
-    if (status === "sending") return "Sending...";
-    if (status === "sent") return "Sent";
-    if (status === "failed") return "Could not send";
-    return peer.name;
-  };
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {
@@ -122,9 +82,6 @@ export function ContextMenu({
     };
   }, [onClose]);
 
-  const itemClass =
-    "w-full text-left px-3 py-1.5 text-xs flex items-center justify-between transition-colors";
-
   return (
     <motion.div
       ref={ref}
@@ -132,27 +89,14 @@ export function ContextMenu({
       animate={{ opacity: 1, scale: 1 }}
       transition={SPRING_GENTLE}
       role="menu"
-      className="absolute z-50 rounded"
-      style={{
-        transformOrigin: "top left",
-        left: x,
-        top: y,
-        minWidth: 180,
-        backgroundColor: MENU_BG,
-        border: `1px solid ${MENU_BORDER}`,
-        color: TEXT,
-      }}
+      aria-label="Clip actions"
+      className="menu absolute z-50"
+      style={{ transformOrigin: "top left", left: x, top: y }}
     >
       <button
         type="button"
-        className={itemClass}
-        style={{ color: TEXT }}
-        onMouseEnter={(e) => {
-          e.currentTarget.style.backgroundColor = MENU_HOVER;
-        }}
-        onMouseLeave={(e) => {
-          e.currentTarget.style.backgroundColor = "transparent";
-        }}
+        role="menuitem"
+        className="menu-item"
         onClick={() => {
           onCopy();
           onClose();
@@ -163,14 +107,8 @@ export function ContextMenu({
 
       <button
         type="button"
-        className={itemClass}
-        style={{ color: TEXT }}
-        onMouseEnter={(e) => {
-          e.currentTarget.style.backgroundColor = MENU_HOVER;
-        }}
-        onMouseLeave={(e) => {
-          e.currentTarget.style.backgroundColor = "transparent";
-        }}
+        role="menuitem"
+        className="menu-item"
         onClick={() => {
           onPin();
           onClose();
@@ -186,31 +124,22 @@ export function ContextMenu({
       >
         <button
           type="button"
+          role="menuitem"
           // Click or Enter opens the submenu too, so it is reachable without hover.
           onClick={() => setShowSubmenu((open) => !open)}
           aria-haspopup="menu"
           aria-expanded={showSubmenu}
-          className={itemClass}
-          style={{
-            color: TEXT,
-            backgroundColor: showSubmenu ? MENU_HOVER : "transparent",
-          }}
+          className="menu-item"
+          data-active={showSubmenu}
         >
           <span>Assign Category</span>
-          <span style={{ color: MUTED }}>&gt;</span>
+          <span style={{ color: "var(--muted)" }}>&gt;</span>
         </button>
 
         {showSubmenu && (
-          <div
-            className="absolute left-full top-0 rounded"
-            style={{
-              minWidth: 180,
-              backgroundColor: MENU_BG,
-              border: `1px solid ${MENU_BORDER}`,
-                  }}
-          >
+          <div role="menu" aria-label="Categories" className="menu absolute left-full top-0">
             {categories.length === 0 && (
-              <div className="px-3 py-1.5 text-xs" style={{ color: MUTED }}>
+              <div className="px-3 py-1.5 text-xs" style={{ color: "var(--muted)" }}>
                 No categories yet
               </div>
             )}
@@ -220,15 +149,9 @@ export function ContextMenu({
                 <button
                   key={cat.name}
                   type="button"
+                  role="menuitem"
                   disabled={off}
-                  className={itemClass}
-                  style={{ color: off ? MUTED : TEXT, opacity: off ? 0.5 : 1 }}
-                  onMouseEnter={(e) => {
-                    if (!off) e.currentTarget.style.backgroundColor = MENU_HOVER;
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.backgroundColor = "transparent";
-                  }}
+                  className="menu-item"
                   onClick={() => {
                     if (off) return;
                     onCategoryAssign(cat.name);
@@ -237,22 +160,16 @@ export function ContextMenu({
                 >
                   <span>{cat.name}</span>
                   {clip.category === cat.name && (
-                    <span style={{ color: MUTED }}>active</span>
+                    <span style={{ color: "var(--muted)" }}>active</span>
                   )}
-                  {off && <span style={{ color: MUTED }}>off</span>}
+                  {off && <span style={{ color: "var(--muted)" }}>off</span>}
                 </button>
               );
             })}
             <button
               type="button"
-              className={itemClass}
-              style={{ color: MUTED }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.backgroundColor = MENU_HOVER;
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.backgroundColor = "transparent";
-              }}
+              role="menuitem"
+              className="menu-item menu-item-muted"
               onClick={() => {
                 onCategoryAssign(null);
                 onClose();
@@ -260,14 +177,12 @@ export function ContextMenu({
             >
               <span>Remove category</span>
             </button>
-            <div
-              className="px-3 py-1.5"
-              style={{ borderTop: `1px solid ${MENU_BORDER}` }}
-            >
+            <div className="menu-separator px-3 py-1.5">
               <input
                 type="text"
                 value={newCategory}
                 placeholder="New category..."
+                aria-label="New category name"
                 onChange={(e) => setNewCategory(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && newCategory.trim()) {
@@ -278,9 +193,9 @@ export function ContextMenu({
                 onClick={(e) => e.stopPropagation()}
                 className="w-full text-xs px-2 py-1 rounded outline-none"
                 style={{
-                  backgroundColor: INPUT_BG,
-                  border: `1px solid ${MENU_BORDER}`,
-                  color: TEXT,
+                  backgroundColor: "var(--bg)",
+                  border: "1px solid var(--border)",
+                  color: "var(--text)",
                 }}
               />
             </div>
@@ -288,18 +203,12 @@ export function ContextMenu({
         )}
       </div>
 
-      <div style={{ borderTop: `1px solid ${MENU_BORDER}` }} />
+      <div className="menu-separator" />
 
       <button
         type="button"
-        className={itemClass}
-        style={{ color: DANGER }}
-        onMouseEnter={(e) => {
-          e.currentTarget.style.backgroundColor = MENU_HOVER;
-        }}
-        onMouseLeave={(e) => {
-          e.currentTarget.style.backgroundColor = "transparent";
-        }}
+        role="menuitem"
+        className="menu-item menu-item-danger"
         onClick={() => {
           onDelete();
           onClose();
@@ -310,35 +219,25 @@ export function ContextMenu({
 
       {showSendSection && (
         <>
-          <div style={{ borderTop: `1px solid ${MENU_BORDER}` }} />
-          <div
-            className="px-3 py-1.5 text-[11px]"
-            style={{ color: MUTED }}
-          >
+          <div className="menu-separator" />
+          <div className="px-3 py-1.5 text-[11px]" style={{ color: "var(--muted)" }}>
             Send to device
           </div>
           {onlinePeers.map((peer) => {
-            const status = sendStatus[peer.id] ?? "idle";
+            const status = statusOf(peer.id);
             return (
               <button
                 key={peer.id}
                 type="button"
-                className={itemClass}
+                role="menuitem"
+                className={status === "failed" ? "menu-item menu-item-danger" : "menu-item"}
                 disabled={status === "sending"}
-                style={{ color: status === "failed" ? DANGER : TEXT }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.backgroundColor = MENU_HOVER;
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.backgroundColor = "transparent";
-                }}
+                aria-live="polite"
                 onClick={() => {
-                  if (status === "idle") {
-                    void handleSendToDevice(peer.id);
-                  }
+                  void send(peer.id);
                 }}
               >
-                <span>{peerLabel(peer)}</span>
+                <span>{label(peer)}</span>
               </button>
             );
           })}

@@ -16,6 +16,12 @@ interface ClipReceivePopupProps {
   onCopy: () => void;
   onView: () => void;
   onDismiss: () => void;
+  /**
+   * False while a layer above the popup is open (a menu, a confirmation, the
+   * edit pane, a modal): the popup stays visible but leaves Enter and Escape
+   * to that layer.
+   */
+  keysEnabled?: boolean;
 }
 
 // Received clips are often snippets and paths. Rendering those proportionally
@@ -32,6 +38,7 @@ export function ClipReceivePopup({
   onCopy,
   onView,
   onDismiss,
+  keysEnabled = true,
 }: ClipReceivePopupProps) {
   const [paused, setPaused] = useState(false);
   // The parent wraps us in AnimatePresence, so once dismissed we stay mounted
@@ -57,7 +64,7 @@ export function ClipReceivePopup({
   // Captured at the document level so the popup answers Escape and Enter before
   // the search field does. Once it is gone those keys behave normally again.
   useEffect(() => {
-    if (!isPresent) return;
+    if (!isPresent || !keysEnabled) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape" && e.key !== "Enter") return;
       e.preventDefault();
@@ -67,7 +74,7 @@ export function ClipReceivePopup({
     };
     document.addEventListener("keydown", onKeyDown, true);
     return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [handleCopy, handleDismiss, isPresent]);
+  }, [handleCopy, handleDismiss, isPresent, keysEnabled]);
 
   return (
     <motion.div
