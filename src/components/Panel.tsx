@@ -49,6 +49,8 @@ import type { Category, Clip } from "../types/clip";
 import type { SearchResult } from "../types/search";
 import type { BridgeState, SynaptPeer } from "../types/synapt";
 import { useEntranceOnShow } from "../hooks/useEntranceOnShow";
+import { BRIDGE_REFRESH_MS, sameBridgeState } from "../panel/bridgeState";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { PANEL_ENTER, RESULT_ITEM, ITEM_EXIT } from "../animations";
 
 // Only the first rows stagger in; later rows start at once.
@@ -290,6 +292,43 @@ export function Panel({ onOpenSettings }: PanelProps) {
       unlistenReceived.then((fn) => fn());
     };
   }, [activeTab, loadClipsForTab]);
+
+  // Rust only announces Synapt starting or stopping, not a device going offline
+  // or coming back. While the panel has focus (it hides when it loses it), read
+  // the cached state again so device rows and the remote view stay current.
+  // The read is from memory in Rust; nothing is asked over the network.
+  useEffect(() => {
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const read = () => {
+      invoke<BridgeState>("get_bridge_state")
+        .then((next) => setBridgeState((prev) => (sameBridgeState(prev, next) ? prev : next)))
+        .catch(() => undefined);
+    };
+    const start = () => {
+      if (timer !== null) return;
+      read();
+      timer = setInterval(read, BRIDGE_REFRESH_MS);
+    };
+    const stop = () => {
+      if (timer !== null) clearInterval(timer);
+      timer = null;
+    };
+    const win = getCurrentWindow();
+    win
+      .isFocused()
+      .then((focused) => {
+        if (focused) start();
+      })
+      .catch(() => undefined);
+    const unlistenFocus = win.onFocusChanged(({ payload: focused }) => {
+      if (focused) start();
+      else stop();
+    });
+    return () => {
+      stop();
+      unlistenFocus.then((fn) => fn()).catch(() => undefined);
+    };
+  }, []);
 
   useEffect(() => {
     reloadCategories();
