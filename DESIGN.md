@@ -516,6 +516,14 @@ Three designs read the same snapshot and the keyboard model in `src/picker/keybo
 - `Select` takes a `label` for its accessible name ("Design: Horizontal"); ArrowUp and ArrowDown open it and move through the options, Enter chooses, Escape closes and returns focus
 - Shortcut recorders read keys with `src/settings/hotkeys.ts`, pause both global shortcuts while focused, and Escape cancels
 
+### Keyboard Shortcut Guide
+
+- `ShortcutGuide`, a modal built like What's New: `--backdrop`, a 480px `--surface` card with a 1px `--border` and 8px radius, the fade and spring presets (fade only under reduced motion)
+- Opens with "?" from an empty search field with nothing else open (the typed character, so any layout; not with Ctrl, Option or Cmd held) and from the keyboard icon in the header, named "Keyboard shortcuts"
+- Escape, Close or a backdrop click close only the guide; focus stays inside while open and returns to the search field
+- Content is one array in `src/panel/shortcuts.ts` (unit tested), with the panel and picker shortcuts read from settings and the platform's modifier names
+- Key labels are plain muted monospace text, never pills. It does not open over What's New or a crash report
+
 ### Receive Popup
 
 - Fixed 16px from the left, right, and bottom edges of the panel, `z-index: 500`

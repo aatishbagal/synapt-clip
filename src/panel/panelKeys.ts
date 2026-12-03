@@ -230,3 +230,42 @@ export function escapeStep(layers: PanelLayers): EscapeStep {
 export function receivePopupTakesKeys(layers: PanelLayers): boolean {
   return !layers.whatsNew && !layers.guide && !layers.confirm && !layers.actionMenu && !layers.pane;
 }
+
+/** Whether any layer above the search field is open. */
+export function anyLayerOpen(layers: PanelLayers): boolean {
+  return (
+    layers.whatsNew ||
+    layers.guide ||
+    layers.confirm ||
+    layers.actionMenu ||
+    layers.pane ||
+    layers.receivePopup
+  );
+}
+
+/** The parts of a key press that decide whether "?" opens the guide. */
+export interface GuideKeyInput {
+  /** The typed character, so it works on every layout. */
+  key: string;
+  ctrlKey: boolean;
+  altKey: boolean;
+  metaKey: boolean;
+  /** The search text. */
+  query: string;
+}
+
+/**
+ * "?" opens the shortcut guide only from an empty search field with nothing
+ * else open; with text it types normally. Shift is allowed, since "?" needs it
+ * on most layouts. IME composition is filtered out before this.
+ */
+export function questionOpensGuide(input: GuideKeyInput, layers: PanelLayers): boolean {
+  return (
+    input.key === "?" &&
+    !input.ctrlKey &&
+    !input.altKey &&
+    !input.metaKey &&
+    input.query === "" &&
+    !anyLayerOpen(layers)
+  );
+}

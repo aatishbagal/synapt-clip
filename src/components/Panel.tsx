@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { Trash2, Undo2, CheckSquare, X, Settings as SettingsIcon } from "lucide-react";
+import { Trash2, Undo2, CheckSquare, X, Keyboard, Settings as SettingsIcon } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { SearchBar } from "./SearchBar";
 import { ClipList } from "./ClipList";
@@ -22,7 +22,9 @@ import { ActionMenu } from "./ActionMenu";
 import { ClipEditPane } from "./ClipEditPane";
 import { RemoteBrowseView } from "./RemoteBrowseView";
 import type { PeerSnapshot } from "../types/remote";
-import type { ChooseResult } from "../types/picker";
+import type { ChooseResult, PickerSettings } from "../types/picker";
+import { ShortcutGuide } from "./ShortcutGuide";
+import { isMacPlatform, shortcutGroups, type ShortcutGroup } from "../panel/shortcuts";
 import { parseEnterAction, pasteResultMessage, type EnterAction, type PanelMessage } from "../panel/enterAction";
 import { AnchoredLayer, anchorFor, type RowAnchor } from "./AnchoredLayer";
 import type { SearchKeyInfo } from "./SearchBar";
@@ -30,6 +32,7 @@ import {
   arrowRightOpensActions,
   categoryOrder,
   escapeStep,
+  questionOpensGuide,
   indexOfId,
   neighbourAfterRemoval,
   nextCategory,
@@ -105,6 +108,8 @@ export function Panel({ onOpenSettings }: PanelProps) {
   }, [setActionError]);
   // What Enter does with the selected clip; read in the key handler.
   const enterActionRef = useRef<EnterAction>("copy");
+  // The keyboard shortcut guide's content while it is open.
+  const [guide, setGuide] = useState<ShortcutGroup[] | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextState>(null);
   const [receivePopup, setReceivePopup] = useState<ReceivedClip | null>(null);
   const [crashReport, setCrashReport] = useState<CrashReport | null>(null);
@@ -359,6 +364,32 @@ export function Panel({ onOpenSettings }: PanelProps) {
     inputRef.current?.focus();
   }, []);
 
+  // The guide reads the shortcuts from settings each time it opens. Modals
+  // never stack: it waits while What's New or a crash report is up.
+  const blockingModal = whatsNew !== null || crashReport !== null;
+  const openGuide = useCallback(() => {
+    if (blockingModal) return;
+    void Promise.all([
+      invoke<Record<string, string>>("get_settings").catch(() => null),
+      invoke<PickerSettings>("get_paste_picker_settings").catch(() => null),
+    ]).then(([settings, picker]) => {
+      setGuide(
+        shortcutGroups({
+          mac: isMacPlatform(navigator.userAgent),
+          enterAction: enterActionRef.current,
+          panelHotkey: settings?.hotkey || "Super+Shift+V",
+          pickerHotkey: picker?.hotkey || null,
+          pickerPastes: picker?.auto_paste ?? true,
+        }),
+      );
+    });
+  }, [blockingModal]);
+
+  const closeGuide = useCallback(() => {
+    setGuide(null);
+    focusSearch();
+  }, [focusSearch]);
+
   /** Where the clip's row is on screen, for a layer opened under it. */
   const rowAnchor = useCallback((clipId: number): RowAnchor | null => {
     return anchorFor(rootRef.current, document.getElementById(clipRowId(clipId)));
@@ -523,7 +554,7 @@ export function Panel({ onOpenSettings }: PanelProps) {
 
   const layers: PanelLayers = {
     whatsNew: whatsNew !== null,
-    guide: false,
+    guide: guide !== null,
     confirm: pendingDelete !== null || confirmClear,
     actionMenu: actionMenu !== null || contextMenu !== null,
     pane: paneOpen,
@@ -576,19 +607,26 @@ export function Panel({ onOpenSettings }: PanelProps) {
           const step = escapeStep(layers);
           return step !== "clear_search" && step !== "hide_panel";
         }
+        case "?":
+          if (!questionOpensGuide({ key: e.key, ctrlKey: e.ctrlKey, altKey: e.altKey, metaKey: e.metaKey, query: info.query }, layers)) {
+            return false;
+          }
+          openGuide();
+          return true;
         default:
           return false;
       }
     },
     // layers is rebuilt every render from the state listed here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [visibleKey, selectedId, bulkMode, categories, activeTab, openActions, enterOnClip, switchTab, isSearching, whatsNew, pendingDelete, confirmClear, actionMenu, contextMenu, receivePopup],
+    [visibleKey, selectedId, bulkMode, categories, activeTab, openActions, enterOnClip, openGuide, switchTab, isSearching, whatsNew, guide, pendingDelete, confirmClear, actionMenu, contextMenu, receivePopup, paneOpen],
   );
 
   // A hidden panel comes back without menus or confirmations left open, and
   // with focus in the search field.
   useEffect(() => {
     const unlisten = listen("window:will-hide", () => {
+      setGuide(null);
       setActionMenu(null);
       setPendingDelete(null);
       setContextMenu(null);
@@ -793,6 +831,15 @@ export function Panel({ onOpenSettings }: PanelProps) {
               >
                 <CheckSquare size={12} />
                 <span>Select</span>
+              </button>
+              <button
+                type="button"
+                onClick={openGuide}
+                title="Keyboard shortcuts (?)"
+                aria-label="Keyboard shortcuts"
+                className="icon-button"
+              >
+                <Keyboard size={14} />
               </button>
               <button
                 type="button"
@@ -1038,6 +1085,12 @@ export function Panel({ onOpenSettings }: PanelProps) {
             }}
             onDismiss={() => setReceivePopup(null)}
           />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {guide && !blockingModal && (
+          <ShortcutGuide key="shortcut-guide" groups={guide} onClose={closeGuide} />
         )}
       </AnimatePresence>
 

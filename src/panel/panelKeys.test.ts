@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  questionOpensGuide,
   MENU_START,
   actionItems,
   arrowRightOpensActions,
@@ -147,4 +148,17 @@ test("the receive popup gives up its keys under any higher layer", () => {
   assert.equal(receivePopupTakesKeys({ ...NOTHING, receivePopup: true, pane: true }), false);
   assert.equal(receivePopupTakesKeys({ ...NOTHING, receivePopup: true, actionMenu: true }), false);
   assert.equal(receivePopupTakesKeys({ ...NOTHING, receivePopup: true, confirm: true }), false);
+});
+
+test("? opens the guide only from an empty field with nothing open", () => {
+  const closed = { whatsNew: false, guide: false, confirm: false, actionMenu: false, pane: false, receivePopup: false, searchText: false };
+  const q = { key: "?", ctrlKey: false, altKey: false, metaKey: false, query: "" };
+  assert.equal(questionOpensGuide(q, closed), true);
+  assert.equal(questionOpensGuide({ ...q, query: "a" }, closed), false);
+  assert.equal(questionOpensGuide({ ...q, ctrlKey: true }, closed), false);
+  assert.equal(questionOpensGuide({ ...q, metaKey: true }, closed), false);
+  assert.equal(questionOpensGuide({ ...q, key: "/" }, closed), false);
+  assert.equal(questionOpensGuide(q, { ...closed, actionMenu: true }), false);
+  assert.equal(questionOpensGuide(q, { ...closed, receivePopup: true }), false);
+  assert.equal(questionOpensGuide(q, { ...closed, whatsNew: true }), false);
 });
