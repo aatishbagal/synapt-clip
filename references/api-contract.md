@@ -204,6 +204,8 @@ Synapt always posts to `127.0.0.1:57322` when delivering received content.
 | Code | Meaning |
 |---|---|
 | 200 | SynaptClip accepted and stored the clip |
+| 403 | The request carried an `Origin` header or an unexpected `Host` (see "Local API security" below) |
+| 415 or 422 | The body is not JSON, misses a field, has a `content_type` other than `"text"`, or has empty `content` |
 | 503 | SynaptClip is running but cannot accept clips at this time |
 | Any error or timeout | SynaptClip is not running, Synapt should discard |
 
@@ -219,11 +221,11 @@ Every hop applies the same limits, defined in `synapt-core` (`types::clip_snapsh
 
 | Constant | Value | Meaning |
 |---|---|---|
-| `CLIP_SNAPSHOT_DEFAULT_LIMIT` | 20 | Clips returned when `limit` is missing, zero or invalid |
+| `CLIP_SNAPSHOT_DEFAULT_LIMIT` | 20 | Clips returned when `limit` is missing, zero or not a number |
 | `CLIP_SNAPSHOT_MAX_LIMIT` | 50 | Most clips in one response; larger `limit` values are clamped |
 | `CLIP_MAX_CHARS` | 10,000 | Most characters of one clip's `content`; longer clips are cut and marked `content_truncated: true` |
 | `CLIP_SNAPSHOT_MAX_BYTES` | 524,288 | Largest serialized clip list; clips are dropped from the end until it fits, and `truncated` is set |
-| `CLIP_QUERY_MAX_CHARS` | 200 | Longest `query` honoured |
+| `CLIP_QUERY_MAX_CHARS` | 200 | Longest `query` honoured; longer queries are cut to this length |
 
 ### Clip object
 
@@ -232,7 +234,7 @@ Every hop applies the same limits, defined in `synapt-core` (`types::clip_snapsh
   "id": 42,
   "content": "git log --oneline -n 20",
   "created_at": "2026-12-01T10:00:00Z",
-  "source_label": "Terminal",
+  "source_label": "local",
   "pinned": false,
   "content_truncated": false
 }
@@ -243,17 +245,26 @@ Every hop applies the same limits, defined in `synapt-core` (`types::clip_snapsh
 | id | integer | SynaptClip's clip id, meaningful only on the device that owns the clip |
 | content | string | Clip text, at most `CLIP_MAX_CHARS` characters |
 | created_at | string | ISO 8601 UTC capture time |
-| source_label | string or null | Where the clip came from: an app name, or the sending device for received clips |
+| source_label | string or null | SynaptClip sends `"local"` for clips captured on the device, or the sending device's name for clips received through Synapt. Readers must accept `null` |
 | pinned | boolean | Whether the user pinned the clip |
-| content_truncated | boolean | Optional, default false. True when `content` was cut to fit the caps |
+| content_truncated | boolean | True when `content` was cut to fit the caps. SynaptClip always sends it; readers treat a missing value as false |
 
-Only text clips are listed. Image and file clips are never included.
+Only text clips are listed. Image and file clips are never included, and deleted clips never appear.
+
+### Local API security (port 57322)
+
+Every route on SynaptClip's port, including `POST /v1/clips/receive`, refuses with `403` and the standard error shape (`"error": "forbidden"`):
+
+- any request that carries an `Origin` header, and
+- any request whose `Host` header is not `127.0.0.1:57322` or `localhost:57322` (case-insensitive), including a missing `Host`.
+
+No CORS headers are ever sent. Together this keeps web pages, including DNS rebinding pages, from reading or changing clipboard history. Synapt's HTTP client sends `Host: 127.0.0.1:57322` and no `Origin`, so it is unaffected.
 
 ---
 
 ### GET /v1/clips (SynaptClip, port 57322)
 
-Synapt calls this when the user types after the `clip:` prefix in the overlay, and when a trusted peer that has been granted access asks for this device's clipboard. It is called on demand only, never polled.
+Synapt calls this when the user types after the `clip:` prefix in the overlay, and when a trusted peer that has been granted access asks for this device's clipboard. It is called on demand only, never polled. Serving it never writes to SynaptClip's database.
 
 #### Request
 
@@ -261,26 +272,33 @@ Synapt calls this when the user types after the `clip:` prefix in the overlay, a
 
 | Parameter | Required | Description |
 |---|---|---|
-| limit | No | Number of clips wanted, clamped to `1..=CLIP_SNAPSHOT_MAX_LIMIT`; default `CLIP_SNAPSHOT_DEFAULT_LIMIT` |
-| query | No | Case-insensitive text to match in clip content; empty or missing returns the most recent clips |
+| limit | No | Number of clips wanted, clamped to `1..=CLIP_SNAPSHOT_MAX_LIMIT`. Missing, zero or not a number means `CLIP_SNAPSHOT_DEFAULT_LIMIT`; it is never an error |
+| query | No | Text to search for, trimmed and cut to `CLIP_QUERY_MAX_CHARS`. Empty or missing returns the most recent clips |
+
+#### Ordering
+
+- Without `query`: newest first. Clips captured in the same second are ordered by id, newest first. Pinned clips are not moved to the top.
+- With `query`: the same search as SynaptClip's own search box, over its 500 newest clips. Matching is case-insensitive. Prefix matches (on the first 200 characters) score highest, then substring matches (on the first 500 characters), then, only when neither finds anything, fuzzy matches. Pinned clips get a large bonus and the 20 newest clips a small one. Ties follow SynaptClip's recency ranking.
 
 #### Response
 
 ```json
 {
   "api_version": "1",
-  "clips": [ { "id": 42, "content": "...", "created_at": "2026-12-01T10:00:00Z", "source_label": "Terminal", "pinned": false } ],
+  "clips": [ { "id": 42, "content": "...", "created_at": "2026-12-01T10:00:00Z", "source_label": "local", "pinned": false, "content_truncated": false } ],
   "truncated": false
 }
 ```
 
-Clips are ordered pinned first, then newest first. `truncated` is true when more clips matched than were returned, or when the size cap dropped clips. Synapt re-applies every cap to what it receives.
+`truncated` is true when more clips matched than were returned, or when the size cap dropped clips. Synapt re-applies every cap to what it receives.
 
 #### Status codes
 
 | Code | Meaning |
 |---|---|
 | 200 | Success, clip list returned (may be empty) |
+| 403 with `"error": "forbidden"` | `Origin` header present or unexpected `Host` |
+| 500 with `"error": "internal_error"` | Clip history could not be read |
 | 404 | Older SynaptClip without this route; Synapt reports `unsupported` |
 | Connection refused | SynaptClip is not running; Synapt reports `not_running` |
 
@@ -290,11 +308,11 @@ Synapt waits 1.5 seconds for its own overlay and 2 seconds when answering a peer
 
 ### POST /v1/clips/{id}/copy (SynaptClip, port 57322)
 
-Put clip `{id}` on the system clipboard through SynaptClip's own copy path. SynaptClip must not capture the resulting clipboard change as a new clip.
+Put clip `{id}` on the system clipboard through SynaptClip's own copy path. SynaptClip notes the text before writing it and skips the first matching clipboard change its watcher reports within 5 seconds, so the copy is not recorded as a new clip and history is not changed.
 
 #### Request
 
-`POST http://127.0.0.1:57322/v1/clips/42/copy` with body `{}`.
+`POST http://127.0.0.1:57322/v1/clips/42/copy`. The body is ignored; Synapt sends `{}`.
 
 #### Response
 
@@ -306,9 +324,14 @@ Put clip `{id}` on the system clipboard through SynaptClip's own copy path. Syna
 
 | Code | Meaning |
 |---|---|
-| 200 or 204 | Clip copied |
-| 404 with `"error": "clip_not_found"` | No clip with that id (deleted since it was listed) |
+| 200 | Clip copied |
+| 404 with `"error": "clip_not_found"` | No live text clip with that id (unknown, deleted since it was listed, or not a number) |
+| 500 with `"error": "clipboard_failed"` | The clipboard could not be written |
+| 500 with `"error": "internal_error"` | Clip history could not be read |
+| 403 with `"error": "forbidden"` | `Origin` header present or unexpected `Host` |
 | 404 without a JSON error body | Older SynaptClip without this route; Synapt reports `unsupported` |
+
+Synapt accepts any `2xx` as success.
 
 ---
 
@@ -357,6 +380,27 @@ Errors use the standard error shape below.
 | 504 | `peer_timeout` | The peer did not answer within 5 seconds |
 
 The peer never sends internal error details or clip content in a denial, and it logs only the requesting device and the outcome.
+
+#### How SynaptClip uses it
+
+SynaptClip calls this route only when the user browses another device, with a 6 second timeout (Synapt allows the peer 5). It sends `limit` (clamped) and `query` (trimmed, cut to `CLIP_QUERY_MAX_CHARS`, URL-encoded), and only for a `peer_id` made of letters, digits, `-` and `_`, at most 128 characters; anything else is answered locally as `peer_not_found` without a request. It re-applies every cap to the response and refuses a body over four times `CLIP_SNAPSHOT_MAX_BYTES`.
+
+Failures reach SynaptClip's UI as one of these kinds, mapped from the `error` field first and the status code second, each with a fixed message:
+
+| Kind | From |
+|---|---|
+| `bridge_inactive` | Connection refused: Synapt is not running |
+| `synapt_unsupported` | `404` or `405` without a JSON error body: the local Synapt is older than 0.7.0 |
+| `peer_not_found` | `peer_not_found`, or an invalid `peer_id` |
+| `not_shared` | `not_shared`, or a `403` without an error field |
+| `peer_clipboard_unavailable` | `peer_clipboard_unavailable` |
+| `peer_unsupported` | `peer_unsupported` |
+| `peer_timeout` | `peer_timeout`, a `504` without an error field, or SynaptClip's own timeout |
+| `other` | `peer_request_failed`, an unknown error, or an unreadable response |
+
+SynaptClip keeps the last successful response per peer in memory only, for at most 8 peers, so it can show it with its `fetched_at` while the device is offline. A failure keeps the cached response, except `not_shared`, which removes it at once. Everything is cleared when SynaptClip quits. Nothing from another device is written to SynaptClip's database, files or logs. Copying a clip from that list uses the cached text: a clip with `content_truncated: true` is refused, because the copy would be incomplete. The copy is an ordinary clipboard change, so SynaptClip records it in local history like any copy the user makes.
+
+Synapt answers `peer_not_found` both for a device that is offline and for one that is no longer trusted, so SynaptClip cannot tell them apart: the cached list of an un-paired device stays visible until a later request answers `not_shared` or SynaptClip quits.
 
 ---
 
