@@ -88,6 +88,24 @@ impl ClipRow {
     }
 }
 
+/// A clip row as stored, before its content is decompressed. Decoding can be
+/// slow for large clips, so callers may do it on a blocking worker.
+pub struct EncodedClip(ClipRow);
+
+impl EncodedClip {
+    /// Decompress the content and return the clip.
+    pub fn decode(self) -> Result<Clip, DbError> {
+        self.0.decode()
+    }
+}
+
+/// Decode stored clips on a blocking worker, keeping their order.
+pub async fn decode_on_worker(rows: Vec<EncodedClip>) -> Result<Vec<Clip>, DbError> {
+    tokio::task::spawn_blocking(move || rows.into_iter().map(EncodedClip::decode).collect())
+        .await
+        .map_err(|e| DbError::IoError(std::io::Error::other(format!("decode worker: {e}"))))?
+}
+
 pub struct Db {
     pool: SqlitePool,
 }
@@ -161,6 +179,41 @@ impl Db {
             .await?;
 
         rows.into_iter().map(|r| r.decode()).collect()
+    }
+
+    /// The newest non-deleted clips, still encoded, in the same order as
+    /// [`Db::get_recent_clips`]. Read only.
+    pub async fn get_recent_encoded(&self, limit: i64) -> Result<Vec<EncodedClip>, DbError> {
+        let sql = format!(
+            "SELECT {CLIP_COLUMNS} FROM clips WHERE deleted_at IS NULL \
+             ORDER BY created_at DESC LIMIT ?"
+        );
+        let rows = sqlx::query_as::<_, ClipRow>(&sql)
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await?;
+        Ok(rows.into_iter().map(EncodedClip).collect())
+    }
+
+    /// The newest non-deleted text clips, still encoded, newest first. Clips
+    /// captured in the same second keep their insertion order. Read only.
+    pub async fn get_recent_text_encoded(&self, limit: i64) -> Result<Vec<EncodedClip>, DbError> {
+        let sql = format!(
+            "SELECT {CLIP_COLUMNS} FROM clips \
+             WHERE deleted_at IS NULL AND content_type = 'text' \
+             ORDER BY created_at DESC, id DESC LIMIT ?"
+        );
+        let rows = sqlx::query_as::<_, ClipRow>(&sql)
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await?;
+        Ok(rows.into_iter().map(EncodedClip).collect())
+    }
+
+    /// The connection pool, for tests that inspect or arrange rows directly.
+    #[cfg(test)]
+    pub fn pool(&self) -> &SqlitePool {
+        &self.pool
     }
 
     pub async fn get_last_clip_content(&self) -> Result<Option<String>, DbError> {

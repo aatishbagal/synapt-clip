@@ -37,6 +37,10 @@ pub struct AppState {
     pub clip_index: Arc<Mutex<SkipList>>,
     pub clip_count: Arc<AtomicUsize>,
     pub bridge_state: crate::synapt::bridge::SharedBridgeState,
+    /// Copies the app makes itself, so the watcher does not record them again.
+    pub self_copy: Arc<clipboard::self_copy::SelfCopyGuard>,
+    /// Writes to the system clipboard.
+    pub clipboard_writer: clipboard::self_copy::ClipboardWriter,
 }
 
 pub fn clip_score(created_at: &str, pinned: bool) -> f64 {
@@ -202,6 +206,8 @@ pub fn run() {
     let clip_count = Arc::new(AtomicUsize::new(initial_clips.len()));
     let bridge_state: crate::synapt::bridge::SharedBridgeState =
         Arc::new(RwLock::new(crate::synapt::bridge::BridgeState::inactive()));
+    let self_copy = Arc::new(clipboard::self_copy::SelfCopyGuard::new());
+    let clipboard_writer = clipboard::self_copy::system_clipboard_writer();
 
     let builder = tauri::Builder::default();
     let builder = if hotkey::uses_portal() {
@@ -222,6 +228,8 @@ pub fn run() {
             clip_index: clip_index.clone(),
             clip_count: clip_count.clone(),
             bridge_state: bridge_state.clone(),
+            self_copy: self_copy.clone(),
+            clipboard_writer: clipboard_writer.clone(),
         })
         .setup(move |app| {
             // macOS: hide the Dock icon (tray-only app).
@@ -239,11 +247,26 @@ pub fn run() {
                 app.handle().clone(),
             ));
 
-            // Incoming-clip listener on port 57322: always runs, even when Synapt
-            // is not detected, since Synapt may start later.
+            // Loopback API on port 57322 (received clips, clip list, copy):
+            // always runs, even when Synapt is not detected, since Synapt may
+            // start later.
+            let events_handle = app.handle().clone();
+            let events: crate::synapt::listener::EventSink =
+                Arc::new(move |name: &str, payload: serde_json::Value| {
+                    if let Err(e) = events_handle.emit(name, payload) {
+                        tracing::warn!("listener: could not emit {name}: {e}");
+                    }
+                });
             tauri::async_runtime::spawn(crate::synapt::listener::start(
-                db.clone(),
-                app.handle().clone(),
+                crate::synapt::listener::ListenerState {
+                    db: db.clone(),
+                    search_engine: search_engine.clone(),
+                    clip_index: clip_index.clone(),
+                    self_copy: self_copy.clone(),
+                    clipboard: clipboard_writer.clone(),
+                    events,
+                    port: crate::synapt::listener::LISTENER_PORT,
+                },
             ));
 
             // Automatic update check: once shortly after startup, then about
@@ -351,6 +374,7 @@ pub fn run() {
             let index_writer = clip_index.clone();
             let count_writer = clip_count.clone();
             let bridge_reader = bridge_state.clone();
+            let self_copy_reader = self_copy.clone();
 
             let setup_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -373,6 +397,13 @@ pub fn run() {
 
             tauri::async_runtime::spawn(async move {
                 while let Some(new_clip) = rx.recv().await {
+                    // A copy SynaptClip made itself (panel, Synapt, edit) is
+                    // already in history; recording it again would duplicate it.
+                    if self_copy_reader.take_if_self_copy(&new_clip.content) {
+                        tracing::debug!("skipped a clipboard change made by SynaptClip");
+                        continue;
+                    }
+
                     let is_probable_dup = engine_writer
                         .lock()
                         .await

@@ -44,6 +44,7 @@ pub async fn get_pinned_clips(state: State<'_, AppState>) -> Result<Vec<Clip>, S
         .map_err(|e| e.to_string())
 }
 
+/// Put a stored clip on the clipboard without recording it again.
 #[tauri::command]
 pub async fn copy_clip(state: State<'_, AppState>, id: i64) -> Result<(), String> {
     let clip = state
@@ -53,16 +54,8 @@ pub async fn copy_clip(state: State<'_, AppState>, id: i64) -> Result<(), String
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "Clip not found".to_string())?;
 
-    tokio::task::spawn_blocking(move || {
-        let mut clipboard =
-            arboard::Clipboard::new().map_err(|e| format!("Failed to open clipboard: {e}"))?;
-        clipboard
-            .set_text(&clip.content)
-            .map_err(|e| format!("Failed to set clipboard: {e}"))?;
-        Ok::<(), String>(())
-    })
-    .await
-    .map_err(|e| format!("Task join error: {e}"))?
+    crate::clipboard::self_copy::copy_text(&state.self_copy, &state.clipboard_writer, clip.content)
+        .await
 }
 
 #[tauri::command]
@@ -165,42 +158,15 @@ pub async fn search_clips(
     state: State<'_, AppState>,
     query: String,
 ) -> Result<Vec<SearchResultDto>, String> {
-    if query.trim().is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let recent = state
-        .db
-        .get_recent_clips(500)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    let recent_ids: Vec<i64> = recent.iter().take(20).map(|c| c.id).collect();
-    let all_clips: Vec<(i64, String, bool)> = recent
-        .into_iter()
-        .map(|c| (c.id, c.content, c.pinned))
-        .collect();
-
-    let engine = state.search_engine.lock().await;
-    let mut results = engine.search(&query, &all_clips, &recent_ids);
-
-    let ranked_ids = state.clip_index.lock().await.iter_ranked();
-    let rank_map: std::collections::HashMap<i64, usize> = ranked_ids
-        .iter()
-        .enumerate()
-        .map(|(i, &id)| (id, i))
-        .collect();
-
-    results.sort_by(|a, b| {
-        let ra = rank_map.get(&a.clip_id).copied().unwrap_or(usize::MAX);
-        let rb = rank_map.get(&b.clip_id).copied().unwrap_or(usize::MAX);
-        let score_ord = b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal);
-        if a.score == b.score {
-            ra.cmp(&rb)
-        } else {
-            score_ord
-        }
-    });
+    let ranked = crate::search::ranked::ranked_search(
+        &state.db,
+        &state.search_engine,
+        &state.clip_index,
+        &query,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    let results = ranked.results;
 
     Ok(results
         .into_iter()

@@ -1,5 +1,6 @@
 mod arboard;
 pub mod gch;
+pub mod self_copy;
 mod watcher;
 mod wlr;
 
