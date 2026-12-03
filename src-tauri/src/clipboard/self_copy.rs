@@ -115,6 +115,16 @@ pub async fn copy_text(
     result
 }
 
+/// Put text on the clipboard as if the user copied it, so the watcher records
+/// it as a normal entry. Used for clips copied from another device.
+pub async fn copy_text_unguarded(writer: &ClipboardWriter, text: String) -> Result<(), String> {
+    let write = Arc::clone(writer);
+    tokio::task::spawn_blocking(move || write(text))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))
+        .and_then(|r| r)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -41,6 +41,8 @@ pub struct AppState {
     pub self_copy: Arc<clipboard::self_copy::SelfCopyGuard>,
     /// Writes to the system clipboard.
     pub clipboard_writer: clipboard::self_copy::ClipboardWriter,
+    /// Last snapshot of each browsed device's clipboard, in memory only.
+    pub remote_clips: Arc<crate::synapt::remote::RemoteClipCache>,
 }
 
 pub fn clip_score(created_at: &str, pinned: bool) -> f64 {
@@ -230,6 +232,7 @@ pub fn run() {
             bridge_state: bridge_state.clone(),
             self_copy: self_copy.clone(),
             clipboard_writer: clipboard_writer.clone(),
+            remote_clips: Arc::new(crate::synapt::remote::RemoteClipCache::new()),
         })
         .setup(move |app| {
             // macOS: hide the Dock icon (tray-only app).
@@ -582,6 +585,9 @@ pub fn run() {
             commands::refresh_bridge_peers,
             commands::send_clip_to_peer,
             commands::send_latest_clip_to_peer,
+            commands::browse_peer_clips,
+            commands::get_cached_peer_clips,
+            commands::copy_remote_clip,
             commands::get_whats_new,
             commands::get_last_seen_version,
             commands::set_last_seen_version,
@@ -589,7 +595,14 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
-        .run(|_app, event| {
+        .run(|app, event| {
+            // Other devices' clips never outlive the process.
+            if let tauri::RunEvent::Exit = event {
+                if let Some(state) = app.try_state::<AppState>() {
+                    state.remote_clips.clear();
+                }
+                return;
+            }
             // Suppress Cmd+Q, the app menu's Quit and the Dock's Quit. `code` is
             // None only when the OS asked on the user's behalf; the tray menu
             // quits via AppHandle::exit, which arrives with Some(code) and is

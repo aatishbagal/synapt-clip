@@ -1084,6 +1084,63 @@ pub async fn refresh_bridge_peers(
     Ok(body.peers)
 }
 
+/// The name Synapt's peer list gives a device, for logs.
+fn bridge_peer_name(state: &AppState, peer_id: &str) -> Option<String> {
+    let guard = match state.bridge_state.read() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    guard.peers.iter().find(|p| p.id == peer_id).map(|p| p.name.clone())
+}
+
+/// Fetch another device's recent clips through Synapt. On success the result
+/// replaces that device's cached snapshot.
+#[tauri::command]
+pub async fn browse_peer_clips(
+    state: State<'_, AppState>,
+    peer_id: String,
+    limit: Option<usize>,
+    query: Option<String>,
+) -> Result<crate::synapt::remote::PeerSnapshot, crate::synapt::remote::RemoteClipError> {
+    use crate::synapt::remote::{browse, BROWSE_TIMEOUT, SYNAPT_API};
+    let name = bridge_peer_name(&state, &peer_id);
+    browse(
+        &state.remote_clips,
+        SYNAPT_API,
+        &peer_id,
+        limit,
+        query.as_deref(),
+        BROWSE_TIMEOUT,
+        name.as_deref(),
+    )
+    .await
+}
+
+/// The last snapshot fetched from a device, without any network call.
+#[tauri::command]
+pub fn get_cached_peer_clips(
+    state: State<'_, AppState>,
+    peer_id: String,
+) -> Option<crate::synapt::remote::PeerSnapshot> {
+    state.remote_clips.get(&peer_id)
+}
+
+/// Copy a clip from a device's cached snapshot to the local clipboard.
+#[tauri::command]
+pub async fn copy_remote_clip(
+    state: State<'_, AppState>,
+    peer_id: String,
+    clip_id: i64,
+) -> Result<(), crate::synapt::remote::RemoteClipError> {
+    crate::synapt::remote::copy_remote_clip(
+        &state.remote_clips,
+        &state.clipboard_writer,
+        &peer_id,
+        clip_id,
+    )
+    .await
+}
+
 /// Return the effective shortcut binding and any backend failure.
 #[tauri::command]
 pub fn get_hotkey_info(app: tauri::AppHandle) -> crate::hotkey::HotkeyInfo {
