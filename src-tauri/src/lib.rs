@@ -2,6 +2,7 @@ mod category_detect;
 mod clipboard;
 mod commands;
 mod crash;
+mod edit;
 mod entrance;
 mod dsa;
 mod hotkey;
@@ -13,7 +14,7 @@ mod synapt;
 mod tray;
 mod updates;
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, RwLock};
 
 use tauri::{Emitter, Manager};
@@ -368,16 +369,37 @@ pub fn run() {
             let watcher = clipboard::create_watcher(&backend);
             let (tx, mut rx) = tokio::sync::mpsc::channel::<clipboard::NewClip>(32);
 
-            let app_handle = app.handle().clone();
-            let db_writer = db.clone();
-            let engine_writer = search_engine.clone();
-            let depq_writer = expiry_depq.clone();
-            let history_writer = clip_history.clone();
-            let group_writer = group_manager.clone();
-            let index_writer = clip_index.clone();
-            let count_writer = clip_count.clone();
+            // The single path new clips take into history, shared by the
+            // watcher below and by saved edits.
+            let events_handle = app.handle().clone();
+            let tooltip_handle = app.handle().clone();
             let bridge_reader = bridge_state.clone();
-            let self_copy_reader = self_copy.clone();
+            let pipeline = clipboard::pipeline::Pipeline {
+                db: db.clone(),
+                search_engine: search_engine.clone(),
+                expiry_depq: expiry_depq.clone(),
+                clip_history: clip_history.clone(),
+                group_manager: group_manager.clone(),
+                clip_index: clip_index.clone(),
+                clip_count: clip_count.clone(),
+                self_copy: self_copy.clone(),
+                events: Arc::new(move |name: &str, payload: serde_json::Value| {
+                    if let Err(e) = events_handle.emit(name, payload) {
+                        tracing::warn!("Failed to emit {name} event: {e}");
+                    }
+                }),
+                on_count: Arc::new(move |count: usize| {
+                    let (bridge_active, peer_count) = bridge_snapshot(&bridge_reader);
+                    crate::tray::update_tray_tooltip(
+                        &tooltip_handle,
+                        count,
+                        bridge_active,
+                        peer_count,
+                    );
+                }),
+                history_limit: HISTORY_LIMIT,
+            };
+            app.manage(pipeline.clone());
 
             let setup_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -400,131 +422,8 @@ pub fn run() {
 
             tauri::async_runtime::spawn(async move {
                 while let Some(new_clip) = rx.recv().await {
-                    // A copy SynaptClip made itself (panel, Synapt, edit) is
-                    // already in history; recording it again would duplicate it.
-                    if self_copy_reader.take_if_self_copy(&new_clip.content) {
-                        tracing::debug!("skipped a clipboard change made by SynaptClip");
-                        continue;
-                    }
-
-                    let is_probable_dup = engine_writer
-                        .lock()
-                        .await
-                        .is_probable_duplicate(&new_clip.content);
-
-                    if is_probable_dup {
-                        match db_writer.get_last_clip_content().await {
-                            Ok(Some(ref last)) if last == &new_clip.content => continue,
-                            Err(e) => {
-                                tracing::warn!("Failed to check last clip: {e}");
-                            }
-                            _ => {}
-                        }
-                    }
-
-                    match db_writer
-                        .insert_clip(
-                            &new_clip.content,
-                            &new_clip.content_type,
-                            new_clip.source_app.as_deref(),
-                        )
-                        .await
-                    {
-                        Ok(clip) => {
-                            engine_writer.lock().await.index_clip(clip.id, &clip.content);
-                            depq_writer
-                                .lock()
-                                .await
-                                .push((clip.created_at.clone(), clip.id));
-
-                            {
-                                let score = clip_score(&clip.created_at, clip.pinned);
-                                index_writer.lock().await.insert(score, clip.id);
-                            }
-
-                            // Auto-tag with a system category, unless the user
-                            // has switched that category's detection off.
-                            if let Some(category) =
-                                crate::category_detect::detect_system_category(&clip.content)
-                            {
-                                let key =
-                                    crate::category_detect::enabled_setting_key(category);
-                                let enabled = db_writer
-                                    .get_setting(&key)
-                                    .await
-                                    .ok()
-                                    .flatten()
-                                    .as_deref()
-                                    != Some("false");
-                                if enabled {
-                                    if let Err(e) =
-                                        db_writer.assign_category(clip.id, Some(category)).await
-                                    {
-                                        tracing::warn!("Failed to auto-assign category: {e}");
-                                    }
-                                }
-                            }
-
-                            {
-                                let mut history = history_writer.lock().await;
-                                let new_version = history.current().prepend(clip.clone());
-                                history.push(new_version);
-                            }
-
-                            let recent = match db_writer.get_recent_clips(21).await {
-                                Ok(r) => r,
-                                Err(e) => {
-                                    tracing::warn!("Failed to fetch recent for grouping: {e}");
-                                    Vec::new()
-                                }
-                            };
-                            {
-                                let mut mgr = group_writer.lock().await;
-                                mgr.add_clip(clip.id);
-                                for other in recent.iter() {
-                                    if other.id == clip.id {
-                                        continue;
-                                    }
-                                    if should_group(&clip, other) {
-                                        mgr.add_clip(other.id);
-                                        mgr.group_clips(clip.id, other.id);
-                                    }
-                                }
-                            }
-
-                            if let Err(e) = app_handle.emit("clip:new", &clip) {
-                                tracing::warn!("Failed to emit clip:new event: {e}");
-                            }
-
-                            let new_count = count_writer.fetch_add(1, Ordering::Relaxed) + 1;
-                            let (bridge_active, peer_count) = bridge_snapshot(&bridge_reader);
-                            crate::tray::update_tray_tooltip(
-                                &app_handle,
-                                new_count,
-                                bridge_active,
-                                peer_count,
-                            );
-
-                            let mut depq_guard = depq_writer.lock().await;
-                            while depq_guard.len() > HISTORY_LIMIT {
-                                if let Some((_, evict_id)) = depq_guard.pop_min() {
-                                    drop(depq_guard);
-                                    if let Err(e) = db_writer.hard_delete_clip(evict_id).await {
-                                        tracing::warn!("Failed to evict clip {evict_id}: {e}");
-                                    } else {
-                                        engine_writer.lock().await.remove_clip(evict_id, "");
-                                        group_writer.lock().await.remove_clip(evict_id);
-                                        index_writer.lock().await.remove(evict_id);
-                                    }
-                                    depq_guard = depq_writer.lock().await;
-                                } else {
-                                    break;
-                                }
-                            }
-                        }
-                        Err(e) => {
-                            tracing::warn!("Failed to insert clip: {e}");
-                        }
+                    if let Err(e) = pipeline.capture(new_clip).await {
+                        tracing::warn!("Failed to insert clip: {e}");
                     }
                 }
             });
@@ -588,6 +487,8 @@ pub fn run() {
             commands::browse_peer_clips,
             commands::get_cached_peer_clips,
             commands::copy_remote_clip,
+            commands::get_clip_content,
+            commands::save_edited_clip,
             commands::get_whats_new,
             commands::get_last_seen_version,
             commands::set_last_seen_version,

@@ -1141,6 +1141,36 @@ pub async fn copy_remote_clip(
     .await
 }
 
+/// The full stored text of one clip, for the edit pane. List results may be
+/// trimmed, so the pane reads the text here.
+#[tauri::command]
+pub async fn get_clip_content(
+    pipeline: State<'_, crate::clipboard::pipeline::Pipeline>,
+    id: i64,
+) -> Result<String, crate::edit::ClipEditError> {
+    crate::edit::clip_content(&pipeline, id).await
+}
+
+/// Save an edited clip as a new entry, optionally copying it. The original
+/// clip is left as it was.
+#[tauri::command]
+pub async fn save_edited_clip(
+    state: State<'_, AppState>,
+    pipeline: State<'_, crate::clipboard::pipeline::Pipeline>,
+    original_id: i64,
+    content: String,
+    copy_to_clipboard: bool,
+) -> Result<crate::edit::SaveEditResult, crate::edit::ClipEditError> {
+    crate::edit::save_edited_clip(
+        &pipeline,
+        &state.clipboard_writer,
+        original_id,
+        content,
+        copy_to_clipboard,
+    )
+    .await
+}
+
 /// Return the effective shortcut binding and any backend failure.
 #[tauri::command]
 pub fn get_hotkey_info(app: tauri::AppHandle) -> crate::hotkey::HotkeyInfo {

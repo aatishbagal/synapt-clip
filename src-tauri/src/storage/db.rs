@@ -216,10 +216,12 @@ impl Db {
         &self.pool
     }
 
+    /// Content of the newest live clip. Clips stored in the same second are
+    /// ordered by id, so this is always the one inserted last.
     pub async fn get_last_clip_content(&self) -> Result<Option<String>, DbError> {
         let row: Option<(String, bool)> = sqlx::query_as(
             "SELECT content, was_compressed FROM clips WHERE deleted_at IS NULL \
-             ORDER BY created_at DESC LIMIT 1",
+             ORDER BY created_at DESC, id DESC LIMIT 1",
         )
         .fetch_optional(&self.pool)
         .await?;
