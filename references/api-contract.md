@@ -209,12 +209,163 @@ Synapt always posts to `127.0.0.1:57322` when delivering received content.
 
 ---
 
+## Clipboard access (added in 0.7.0)
+
+The three endpoints below are additive within `api_version` `"1"`. Existing endpoints are unchanged, and a client that does not use the new ones is unaffected. An older SynaptClip answers `404` for the two SynaptClip routes, and Synapt treats that as "this SynaptClip cannot share clips yet".
+
+### Caps
+
+Every hop applies the same limits, defined in `synapt-core` (`types::clip_snapshot`). Neither side trusts the other to have trimmed the payload.
+
+| Constant | Value | Meaning |
+|---|---|---|
+| `CLIP_SNAPSHOT_DEFAULT_LIMIT` | 20 | Clips returned when `limit` is missing, zero or invalid |
+| `CLIP_SNAPSHOT_MAX_LIMIT` | 50 | Most clips in one response; larger `limit` values are clamped |
+| `CLIP_MAX_CHARS` | 10,000 | Most characters of one clip's `content`; longer clips are cut and marked `content_truncated: true` |
+| `CLIP_SNAPSHOT_MAX_BYTES` | 524,288 | Largest serialized clip list; clips are dropped from the end until it fits, and `truncated` is set |
+| `CLIP_QUERY_MAX_CHARS` | 200 | Longest `query` honoured |
+
+### Clip object
+
+```json
+{
+  "id": 42,
+  "content": "git log --oneline -n 20",
+  "created_at": "2026-12-01T10:00:00Z",
+  "source_label": "Terminal",
+  "pinned": false,
+  "content_truncated": false
+}
+```
+
+| Field | Type | Description |
+|---|---|---|
+| id | integer | SynaptClip's clip id, meaningful only on the device that owns the clip |
+| content | string | Clip text, at most `CLIP_MAX_CHARS` characters |
+| created_at | string | ISO 8601 UTC capture time |
+| source_label | string or null | Where the clip came from: an app name, or the sending device for received clips |
+| pinned | boolean | Whether the user pinned the clip |
+| content_truncated | boolean | Optional, default false. True when `content` was cut to fit the caps |
+
+Only text clips are listed. Image and file clips are never included.
+
+---
+
+### GET /v1/clips (SynaptClip, port 57322)
+
+Synapt calls this when the user types after the `clip:` prefix in the overlay, and when a trusted peer that has been granted access asks for this device's clipboard. It is called on demand only, never polled.
+
+#### Request
+
+`GET http://127.0.0.1:57322/v1/clips?limit=20&query=git`
+
+| Parameter | Required | Description |
+|---|---|---|
+| limit | No | Number of clips wanted, clamped to `1..=CLIP_SNAPSHOT_MAX_LIMIT`; default `CLIP_SNAPSHOT_DEFAULT_LIMIT` |
+| query | No | Case-insensitive text to match in clip content; empty or missing returns the most recent clips |
+
+#### Response
+
+```json
+{
+  "api_version": "1",
+  "clips": [ { "id": 42, "content": "...", "created_at": "2026-12-01T10:00:00Z", "source_label": "Terminal", "pinned": false } ],
+  "truncated": false
+}
+```
+
+Clips are ordered pinned first, then newest first. `truncated` is true when more clips matched than were returned, or when the size cap dropped clips. Synapt re-applies every cap to what it receives.
+
+#### Status codes
+
+| Code | Meaning |
+|---|---|
+| 200 | Success, clip list returned (may be empty) |
+| 404 | Older SynaptClip without this route; Synapt reports `unsupported` |
+| Connection refused | SynaptClip is not running; Synapt reports `not_running` |
+
+Synapt waits 1.5 seconds for its own overlay and 2 seconds when answering a peer.
+
+---
+
+### POST /v1/clips/{id}/copy (SynaptClip, port 57322)
+
+Put clip `{id}` on the system clipboard through SynaptClip's own copy path. SynaptClip must not capture the resulting clipboard change as a new clip.
+
+#### Request
+
+`POST http://127.0.0.1:57322/v1/clips/42/copy` with body `{}`.
+
+#### Response
+
+```json
+{ "api_version": "1", "status": "copied" }
+```
+
+#### Status codes
+
+| Code | Meaning |
+|---|---|
+| 200 or 204 | Clip copied |
+| 404 with `"error": "clip_not_found"` | No clip with that id (deleted since it was listed) |
+| 404 without a JSON error body | Older SynaptClip without this route; Synapt reports `unsupported` |
+
+---
+
+### GET /v1/peers/{peer_id}/clips (Synapt, port 57321)
+
+Fetch a trusted peer's recent clips over Synapt's encrypted peer session. SynaptClip calls this to show another device's clipboard. The peer answers only if its user turned on "share with all devices" or granted this device access. Access is off by default and is removed when either device revokes the pairing.
+
+The request goes through the same loopback-only middleware as every other endpoint on port 57321.
+
+#### Request
+
+`GET http://127.0.0.1:57321/v1/peers/{peer_id}/clips?limit=20&query=git`
+
+| Parameter | Required | Description |
+|---|---|---|
+| peer_id | Yes (path) | The `id` from `GET /v1/peers` |
+| limit | No | As for `GET /v1/clips`; invalid values mean the default |
+| query | No | As for `GET /v1/clips` |
+
+#### Response
+
+```json
+{
+  "api_version": "1",
+  "device": { "id": "peer-uuid-string", "name": "aatish-laptop" },
+  "fetched_at": "2026-12-01T10:05:00Z",
+  "clips": [ { "id": 42, "content": "...", "created_at": "2026-12-01T10:00:00Z", "source_label": "Terminal", "pinned": false, "content_truncated": false } ],
+  "truncated": false
+}
+```
+
+Clip ids belong to the peer. To keep a clip, SynaptClip stores its `content` locally; it cannot copy by id across devices.
+
+#### Status codes and errors
+
+Errors use the standard error shape below.
+
+| Code | error | Meaning |
+|---|---|---|
+| 200 | | Success, clip list returned (may be empty) |
+| 404 | `peer_not_found` | The device is not trusted, or not online |
+| 403 | `not_shared` | The peer has not shared its clipboard with this device (or no longer trusts it) |
+| 502 | `peer_clipboard_unavailable` | SynaptClip is not running on the peer, or is too old to list clips |
+| 502 | `peer_unsupported` | The peer runs a Synapt older than 0.7.0 |
+| 502 | `peer_request_failed` | Any other failure talking to the peer |
+| 504 | `peer_timeout` | The peer did not answer within 5 seconds |
+
+The peer never sends internal error details or clip content in a denial, and it logs only the requesting device and the outcome.
+
+---
+
 ## Port Summary
 
 | App | Port | Direction | Purpose |
 |---|---|---|---|
-| Synapt | 57321 | SynaptClip calls Synapt | Main integration API |
-| SynaptClip | 57322 | Synapt calls SynaptClip | Incoming clip delivery |
+| Synapt | 57321 | SynaptClip calls Synapt | Main integration API, including a peer's clips (0.7.0) |
+| SynaptClip | 57322 | Synapt calls SynaptClip | Incoming clip delivery; clip list and copy (0.7.0) |
 
 Both ports are loopback only (`127.0.0.1`). Neither is exposed to the LAN.
 
