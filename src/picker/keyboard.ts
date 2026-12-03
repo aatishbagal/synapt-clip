@@ -98,9 +98,16 @@ function anyModifier(input: KeyInput): boolean {
  * Feed one key event. `forwardCode` is the `KeyboardEvent.code` of the
  * shortcut's main key; the code is used rather than the typed character
  * because the stored shortcut names physical keys and Option+V types a
- * different character on macOS.
+ * different character on macOS. With `shiftReverses`, adding Shift to the
+ * shortcut moves back, like Shift+Alt+Tab; it is off when the shortcut
+ * itself uses Shift.
  */
-export function onKey(state: KeyboardState, input: KeyInput, forwardCode: string | null): Step {
+export function onKey(
+  state: KeyboardState,
+  input: KeyInput,
+  forwardCode: string | null,
+  shiftReverses = true,
+): Step {
   if (input.type === "keyup") {
     if (!MODIFIER_KEYS.has(input.key) || state.held === "released") {
       return { state, action: NONE };
@@ -129,7 +136,8 @@ export function onKey(state: KeyboardState, input: KeyInput, forwardCode: string
   if (BACK_KEYS.has(input.key)) return { state: move(state, -1), action: NONE };
   if (FORWARD_KEYS.has(input.key)) return { state: move(state, 1), action: NONE };
   if (forwardCode !== null && input.code === forwardCode) {
-    return { state: move(state, 1), action: NONE };
+    const delta = shiftReverses && input.shiftKey ? -1 : 1;
+    return { state: move(state, delta), action: NONE };
   }
   return { state, action: NONE };
 }

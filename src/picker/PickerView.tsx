@@ -148,6 +148,7 @@ export function PickerView() {
             metaKey: e.metaKey,
           },
           snapRef.current.forward_code,
+          snapRef.current.shift_reverses,
         ),
       );
     };

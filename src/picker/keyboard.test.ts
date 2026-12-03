@@ -78,6 +78,24 @@ test("the shortcut key matches by code, not by the typed character", () => {
   assert.equal(onKey(s, down("v", { code: V }), null).state.index, 0);
 });
 
+test("Shift with the shortcut key moves back, like Shift+Alt+Tab", () => {
+  const s = initialState(3, 0, "held");
+  const SHIFTED = { code: V, shiftKey: true, ...HELD };
+  const { state, actions } = run(s, [down("V", SHIFTED), down("V", SHIFTED)]);
+  assert.equal(state.index, 1, "two steps back from the newest wrap to the second");
+  assert.ok(actions.every((a) => a.kind === "none"));
+  // Letting go of Shift alone keeps the picker open; then plain V goes forward again.
+  const after = run(state, [up("Shift", HELD), down("v", { code: V, ...HELD })]);
+  assert.equal(after.state.index, 2);
+  assert.ok(after.actions.every((a) => a.kind === "none"));
+});
+
+test("a shortcut that already uses Shift never reverses", () => {
+  const s = initialState(3, 0, "held");
+  const step = onKey(s, down("V", { code: V, shiftKey: true, ...HELD }), V, false);
+  assert.equal(step.state.index, 1);
+});
+
 test("back keys move back with wrap-around", () => {
   const s = initialState(3, 0, "held");
   assert.equal(run(s, [down("Tab", { shiftKey: true, ...HELD })]).state.index, 2);

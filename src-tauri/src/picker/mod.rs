@@ -91,6 +91,9 @@ pub struct PickerSnapshot {
     pub style: PickerStyle,
     /// `KeyboardEvent.code` of the shortcut's main key, which moves forward.
     pub forward_code: Option<String>,
+    /// Whether adding Shift to the shortcut moves back. False when the
+    /// shortcut itself uses Shift.
+    pub shift_reverses: bool,
     /// Shortcut presses received since this open began.
     pub forwards: u32,
     /// Whether choosing also pastes.
@@ -108,6 +111,16 @@ pub fn forward_code(hotkey: &str) -> Option<String> {
         .parse::<tauri_plugin_global_shortcut::Shortcut>()
         .ok()
         .map(|s| s.key.to_string())
+}
+
+/// Whether Shift is free to reverse the picker: true unless the stored
+/// shortcut already includes Shift.
+pub fn shift_reverses(hotkey: &str) -> bool {
+    hotkey
+        .trim()
+        .parse::<tauri_plugin_global_shortcut::Shortcut>()
+        .map(|s| !s.mods.contains(tauri_plugin_global_shortcut::Modifiers::SHIFT))
+        .unwrap_or(true)
 }
 
 /// Where the picker is in its open and close cycle.
@@ -230,6 +243,7 @@ async fn open(app: &AppHandle, token: Option<String>, timestamp: u32) -> Result<
             items,
             style: settings.style,
             forward_code: forward_code(&settings.hotkey),
+            shift_reverses: shift_reverses(&settings.hotkey),
             forwards: s.forwards,
             auto_paste: settings.auto_paste,
             held,
@@ -581,6 +595,13 @@ mod tests {
         assert_eq!(forward_code("Super+Shift+Space").as_deref(), Some("Space"));
         assert_eq!(forward_code("Ctrl+Digit1").as_deref(), Some("Digit1"));
         assert_eq!(forward_code("nonsense+"), None);
+    }
+
+    #[test]
+    fn shift_reverses_unless_the_shortcut_uses_shift() {
+        assert!(shift_reverses("Ctrl+Alt+V"));
+        assert!(!shift_reverses("Ctrl+Shift+V"));
+        assert!(!shift_reverses("Super+Shift+Space"));
     }
 
     #[test]

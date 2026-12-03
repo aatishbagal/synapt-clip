@@ -23,6 +23,8 @@ export interface PickerSnapshot {
   style: PickerStyle;
   /** `KeyboardEvent.code` of the shortcut's main key, which moves forward. */
   forward_code: string | null;
+  /** Whether adding Shift to the shortcut moves back (false when the shortcut uses Shift). */
+  shift_reverses: boolean;
   /** Shortcut presses received since this open began. */
   forwards: number;
   /** Whether choosing also pastes. */
