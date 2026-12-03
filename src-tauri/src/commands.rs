@@ -352,6 +352,11 @@ pub async fn set_setting(
     key: String,
     value: String,
 ) -> Result<(), String> {
+    if key == crate::window_placement::WINDOW_SCREEN_KEY
+        && !crate::window_placement::is_valid_screen_value(&value)
+    {
+        return Err(format!("window_screen must be cursor or primary, not {value:?}"));
+    }
     if key == "hotkey" {
         if crate::hotkey::uses_portal() {
             return Err("Change this shortcut through desktop shortcut settings".into());
@@ -386,6 +391,11 @@ pub async fn set_setting(
                         .map_err(|e| e.to_string())?;
                 }
             }
+        }
+        crate::window_placement::WINDOW_SCREEN_KEY => {
+            crate::window_placement::set_cached_mode(
+                crate::window_placement::parse_screen_mode(Some(&value)),
+            );
         }
         "theme" => {
             let _ = app.emit("settings:theme_changed", &value);
@@ -475,7 +485,8 @@ pub async fn open_settings(app: AppHandle) -> Result<(), String> {
     let window = app
         .get_webview_window("settings")
         .ok_or_else(|| "settings window not found".to_string())?;
-    window.center().map_err(|e| e.to_string())?;
+    let panel = app.get_webview_window("main");
+    crate::window_placement::position_settings_with_panel(&window, panel.as_ref());
     window.show().map_err(|e| e.to_string())?;
     window.set_focus().map_err(|e| e.to_string())?;
     Ok(())
@@ -575,7 +586,7 @@ pub async fn show_main_window(app: AppHandle) -> Result<(), String> {
         .get_webview_window("main")
         .ok_or_else(|| "main window not found".to_string())?;
     crate::entrance::note_show();
-    window.center().map_err(|e| e.to_string())?;
+    crate::window_placement::position_before_show(&window);
     window.show().map_err(|e| e.to_string())?;
     window.set_focus().map_err(|e| e.to_string())?;
     Ok(())
@@ -1169,6 +1180,13 @@ pub async fn save_edited_clip(
         copy_to_clipboard,
     )
     .await
+}
+
+/// Whether the panel can open on the screen with the cursor in this session:
+/// unsupported, with a short reason, on native Wayland.
+#[tauri::command]
+pub fn get_window_placement_support() -> crate::window_placement::PlacementSupport {
+    crate::window_placement::current_support()
 }
 
 /// Return the effective shortcut binding and any backend failure.

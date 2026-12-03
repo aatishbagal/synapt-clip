@@ -13,6 +13,7 @@ mod storage;
 mod synapt;
 mod tray;
 mod updates;
+mod window_placement;
 
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, RwLock};
@@ -166,6 +167,13 @@ pub fn run() {
                 tracing::warn!("Failed to load initial clips: {e}");
                 Vec::new()
             });
+        window_placement::set_cached_mode(window_placement::parse_screen_mode(
+            db.get_setting(window_placement::WINDOW_SCREEN_KEY)
+                .await
+                .ok()
+                .flatten()
+                .as_deref(),
+        ));
         let hotkey_val = db
             .get_setting("hotkey")
             .await
@@ -489,6 +497,7 @@ pub fn run() {
             commands::copy_remote_clip,
             commands::get_clip_content,
             commands::save_edited_clip,
+            commands::get_window_placement_support,
             commands::get_whats_new,
             commands::get_last_seen_version,
             commands::set_last_seen_version,
