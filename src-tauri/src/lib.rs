@@ -1,3 +1,4 @@
+mod build_info;
 mod category_detect;
 mod clipboard;
 mod commands;
@@ -149,7 +150,14 @@ pub fn run() {
 
     setup_logging();
 
-    tracing::info!(version = env!("CARGO_PKG_VERSION"), "SynaptClip starting");
+    let build = build_info::current();
+    tracing::info!(
+        version = env!("CARGO_PKG_VERSION"),
+        build = build.label.as_deref().unwrap_or("none"),
+        commit = build.commit_text().as_deref().unwrap_or("unknown"),
+        "{} starting",
+        crash::APP_NAME,
+    );
 
     let rt = tokio::runtime::Runtime::new().expect("failed to create tokio runtime");
 
@@ -488,6 +496,7 @@ pub fn run() {
             commands::check_for_update,
             commands::install_update,
             commands::get_app_version,
+            commands::get_build_label,
             commands::get_bridge_state,
             commands::refresh_bridge_peers,
             commands::send_clip_to_peer,
