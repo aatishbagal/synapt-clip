@@ -14,6 +14,7 @@ import {
   neighbourAfterRemoval,
   nextCategory,
   receivePopupTakesKeys,
+  tutorialMayOpen,
   reconcileSelection,
   rowDown,
   rowUp,
@@ -161,4 +162,13 @@ test("? opens the guide only from an empty field with nothing open", () => {
   assert.equal(questionOpensGuide(q, { ...closed, actionMenu: true }), false);
   assert.equal(questionOpensGuide(q, { ...closed, receivePopup: true }), false);
   assert.equal(questionOpensGuide(q, { ...closed, whatsNew: true }), false);
+});
+
+test("the tutorial waits for What's New, a crash report and the guide", () => {
+  const gate = { requested: true, whatsNewOnScreen: false, crashReport: false, guide: false };
+  assert.equal(tutorialMayOpen(gate), true);
+  assert.equal(tutorialMayOpen({ ...gate, requested: false }), false);
+  assert.equal(tutorialMayOpen({ ...gate, whatsNewOnScreen: true }), false, "What's New still closing");
+  assert.equal(tutorialMayOpen({ ...gate, crashReport: true }), false);
+  assert.equal(tutorialMayOpen({ ...gate, guide: true }), false);
 });

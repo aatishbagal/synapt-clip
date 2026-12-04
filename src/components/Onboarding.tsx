@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { SPRING } from "../animations";
 import { describeError } from "../utils/errors";
+import { QuickPasteTutorial } from "./QuickPasteTutorial";
 
 interface OnboardingProps {
   onDone: () => void;
@@ -16,7 +17,7 @@ interface BackendStatus {
   setup: string;
 }
 
-type Step = "welcome" | "clipboard" | "wayland" | "crash" | "done";
+type Step = "welcome" | "clipboard" | "wayland" | "crash" | "quickpaste" | "done";
 
 const WAYLAND_MESSAGES: Record<string, string> = {
   gch_not_installed:
@@ -36,6 +37,7 @@ export function Onboarding({ onDone }: OnboardingProps) {
   const [step, setStep] = useState<Step>("welcome");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [tutorialOpen, setTutorialOpen] = useState(false);
 
   const loadStatus = useCallback(() => {
     invoke<BackendStatus>("get_backend_status")
@@ -50,6 +52,7 @@ export function Onboarding({ onDone }: OnboardingProps) {
     ...(status?.session === "macos" ? (["clipboard"] as const) : []),
     ...(status?.session === "wayland" ? (["wayland"] as const) : []),
     "crash",
+    "quickpaste",
     "done",
   ];
   const stepIndex = Math.max(steps.indexOf(step), 0);
@@ -180,6 +183,21 @@ export function Onboarding({ onDone }: OnboardingProps) {
             </>
           ),
         };
+      case "quickpaste":
+        return {
+          heading: "Try Quick Paste",
+          body: "Quick Paste puts your recent clips one shortcut away, in any app. Try it now with made-up clips, or skip it and find the tutorial later in Settings.",
+          actions: (
+            <>
+              <button type="button" autoFocus onClick={() => setTutorialOpen(true)} className="btn btn-primary">
+                Try it
+              </button>
+              <button type="button" onClick={next} className="btn btn-ghost">
+                Skip
+              </button>
+            </>
+          ),
+        };
       case "done":
         return {
           heading: "You are ready",
@@ -231,6 +249,17 @@ export function Onboarding({ onDone }: OnboardingProps) {
           )}
           <div className="flex items-center gap-2">{content.actions}</div>
         </motion.div>
+      </AnimatePresence>
+      <AnimatePresence>
+        {tutorialOpen && (
+          <QuickPasteTutorial
+            key="quickpaste-tutorial"
+            onClose={() => {
+              setTutorialOpen(false);
+              next();
+            }}
+          />
+        )}
       </AnimatePresence>
     </div>
   );

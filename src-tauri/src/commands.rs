@@ -911,6 +911,10 @@ pub struct VersionEntry {
     pub headline: String,
     /// Up to six user-facing highlights, most important first.
     pub highlights: Vec<String>,
+    /// Optional thing the card offers to show, such as `quickpaste_tutorial`.
+    /// Older files have none, and the app ignores values it does not know.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -991,6 +995,36 @@ mod whats_new_tests {
         for v in &versions {
             assert!(v.highlights.len() <= 6, "{} has more than 6 highlights", v.version);
         }
+    }
+
+    #[test]
+    fn action_is_optional() {
+        let without = parse_whats_new(
+            r#"{"versions":[{"version":"0.6.2","date":null,"headline":"h","highlights":["a"]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(without[0].action, None);
+        let with = parse_whats_new(
+            r#"{"versions":[{"version":"0.7.0","date":null,"headline":"h","action":"quickpaste_tutorial","highlights":[]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(with[0].action.as_deref(), Some("quickpaste_tutorial"));
+        // A value this version does not know still parses; the card shows no button.
+        let unknown = parse_whats_new(
+            r#"{"versions":[{"version":"0.8.0","date":null,"headline":"h","action":"later","highlights":[]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(unknown[0].action.as_deref(), Some("later"));
+    }
+
+    #[test]
+    fn missing_action_is_not_sent_to_the_ui() {
+        let versions = parse_whats_new(
+            r#"{"versions":[{"version":"0.6.2","date":null,"headline":"h","highlights":[]}]}"#,
+        )
+        .unwrap();
+        let json = serde_json::to_string(&versions[0]).unwrap_or_default();
+        assert!(!json.contains("action"), "{json}");
     }
 
     #[test]

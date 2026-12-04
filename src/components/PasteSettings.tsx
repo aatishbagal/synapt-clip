@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { AnimatePresence } from "motion/react";
 import { Select } from "./Select";
+import { QuickPasteTutorial } from "./QuickPasteTutorial";
 import { Row, RowLabel, Section, ToggleRow } from "./SettingsLayout";
 import { describeError } from "../utils/errors";
 import { RECORDING_TIMEOUT_MS, formatHotkey, readCombo } from "../settings/hotkeys";
@@ -38,6 +40,7 @@ interface PasteSettingsProps {
  * says so under the row.
  */
 export function PasteSettings({ isMac }: PasteSettingsProps) {
+  const [tutorialOpen, setTutorialOpen] = useState(false);
   const [picker, setPicker] = useState<PickerSettings | null>(null);
   const [screen, setScreen] = useState<"cursor" | "primary">("cursor");
   const [enterAction, setEnterAction] = useState<EnterAction>("copy");
@@ -137,6 +140,13 @@ export function PasteSettings({ isMac }: PasteSettingsProps) {
       <Section title="Quick Paste">
         <PickerHotkeyRow isMac={isMac} status={status} onChanged={refreshStatus} />
 
+        <div className="flex items-center justify-between gap-3">
+          <RowLabel label="Tutorial" sublabel="Try Quick Paste with made-up clips. Nothing is copied or pasted." />
+          <button type="button" className="btn btn-secondary shrink-0" onClick={() => setTutorialOpen(true)}>
+            Show tutorial
+          </button>
+        </div>
+
         {picker === null ? (
           <p className="text-xs" style={{ color: "var(--muted)" }}>
             Loading the Quick Paste settings...
@@ -201,6 +211,10 @@ export function PasteSettings({ isMac }: PasteSettingsProps) {
 
         {view && <PasteSupportNote view={view} onChanged={setSupport} />}
       </Section>
+
+      <AnimatePresence>
+        {tutorialOpen && <QuickPasteTutorial key="quickpaste-tutorial" onClose={() => setTutorialOpen(false)} />}
+      </AnimatePresence>
     </>
   );
 }

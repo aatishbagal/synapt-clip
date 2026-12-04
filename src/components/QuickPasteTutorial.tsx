@@ -142,6 +142,15 @@ export function QuickPasteTutorial({ onClose, bridge: given }: QuickPasteTutoria
     };
   }, [bridge, dispatch]);
 
+  // A window that hides takes the tutorial with it (Rust ends the practice).
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") close();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [close]);
+
   // Focus goes back to where it was when the tutorial closes.
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;

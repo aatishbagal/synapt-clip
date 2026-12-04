@@ -24,6 +24,7 @@ import { RemoteBrowseView } from "./RemoteBrowseView";
 import type { PeerSnapshot } from "../types/remote";
 import type { ChooseResult, PickerSettings } from "../types/picker";
 import { ShortcutGuide } from "./ShortcutGuide";
+import { QuickPasteTutorial } from "./QuickPasteTutorial";
 import { isMacPlatform, shortcutGroups, type ShortcutGroup } from "../panel/shortcuts";
 import { parseEnterAction, pasteResultMessage, type EnterAction, type PanelMessage } from "../panel/enterAction";
 import { AnchoredLayer, anchorFor, type RowAnchor } from "./AnchoredLayer";
@@ -37,6 +38,7 @@ import {
   neighbourAfterRemoval,
   nextCategory,
   receivePopupTakesKeys,
+  tutorialMayOpen,
   reconcileSelection,
   rowDown,
   rowUp,
@@ -118,8 +120,18 @@ export function Panel({ onOpenSettings }: PanelProps) {
   // The latest release notes and the running version they are shown for.
   const [whatsNew, setWhatsNew] = useState<{ entry: WhatsNewEntry; version: string } | null>(null);
   const [scrollToClipId, setScrollToClipId] = useState<number | null>(null);
-  // Lowest priority: never shown over the crash report or What's New.
-  const updateNotice = useUpdateNotice(crashReport !== null || whatsNew !== null);
+  // The Quick Paste tutorial, asked for from What's New. It opens only once
+  // What's New has finished closing and no crash report is up.
+  const [tutorialRequested, setTutorialRequested] = useState(false);
+  const [whatsNewOnScreen, setWhatsNewOnScreen] = useState(false);
+  const tutorialOpen = tutorialMayOpen({
+    requested: tutorialRequested,
+    whatsNewOnScreen: whatsNewOnScreen || whatsNew !== null,
+    crashReport: crashReport !== null,
+    guide: false,
+  });
+  // Lowest priority: never shown over the crash report, What's New or the tutorial.
+  const updateNotice = useUpdateNotice(crashReport !== null || whatsNew !== null || tutorialRequested);
   const [bridgeState, setBridgeState] = useState<BridgeState>({
     active: false,
     peers: [],
@@ -219,6 +231,7 @@ export function Panel({ onOpenSettings }: PanelProps) {
         ]);
         const latest = versions[0];
         if (lastSeen !== current && latest) {
+          setWhatsNewOnScreen(true);
           setWhatsNew({ entry: latest, version: current });
         }
       } catch (err) {
@@ -405,7 +418,7 @@ export function Panel({ onOpenSettings }: PanelProps) {
 
   // The guide reads the shortcuts from settings each time it opens. Modals
   // never stack: it waits while What's New or a crash report is up.
-  const blockingModal = whatsNew !== null || crashReport !== null;
+  const blockingModal = whatsNew !== null || crashReport !== null || tutorialRequested;
   const openGuide = useCallback(() => {
     if (blockingModal) return;
     void Promise.all([
@@ -666,6 +679,8 @@ export function Panel({ onOpenSettings }: PanelProps) {
   useEffect(() => {
     const unlisten = listen("window:will-hide", () => {
       setGuide(null);
+      // The tutorial ends with the panel; Rust ends its practice too.
+      setTutorialRequested(false);
       setActionMenu(null);
       setPendingDelete(null);
       setContextMenu(null);
@@ -1107,7 +1122,8 @@ export function Panel({ onOpenSettings }: PanelProps) {
       </AnimatePresence>
 
       <AnimatePresence>
-        {receivePopup && (
+        {/* Waits while the tutorial is open; the clip is already in history. */}
+        {receivePopup && !tutorialRequested && (
           <ClipReceivePopup
             key={receivePopup.clip_id}
             clip_id={receivePopup.clip_id}
@@ -1133,7 +1149,7 @@ export function Panel({ onOpenSettings }: PanelProps) {
         )}
       </AnimatePresence>
 
-      <AnimatePresence>
+      <AnimatePresence onExitComplete={() => setWhatsNewOnScreen(false)}>
         {whatsNew && (
           <WhatsNewModal
             key="whats-new"
@@ -1141,6 +1157,19 @@ export function Panel({ onOpenSettings }: PanelProps) {
             data={whatsNew.entry}
             onDismiss={dismissWhatsNew}
             onSeeAll={openChangelog}
+            onAction={() => setTutorialRequested(true)}
+          />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {tutorialOpen && (
+          <QuickPasteTutorial
+            key="quickpaste-tutorial"
+            onClose={() => {
+              setTutorialRequested(false);
+              focusSearch();
+            }}
           />
         )}
       </AnimatePresence>

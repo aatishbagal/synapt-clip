@@ -231,6 +231,27 @@ export function receivePopupTakesKeys(layers: PanelLayers): boolean {
   return !layers.whatsNew && !layers.guide && !layers.confirm && !layers.actionMenu && !layers.pane;
 }
 
+/** What decides whether the Quick Paste tutorial may open now. */
+export interface TutorialGate {
+  /** The tutorial was asked for and is waiting. */
+  requested: boolean;
+  /** What's New is on screen, including its closing animation. */
+  whatsNewOnScreen: boolean;
+  /** A crash report is shown. */
+  crashReport: boolean;
+  /** The keyboard shortcut guide is open. */
+  guide: boolean;
+}
+
+/**
+ * Modals never stack. The order is crash report, What's New, tutorial, guide:
+ * the tutorial waits until What's New has fully closed and the crash report is
+ * dismissed, and never opens over the guide.
+ */
+export function tutorialMayOpen(gate: TutorialGate): boolean {
+  return gate.requested && !gate.whatsNewOnScreen && !gate.crashReport && !gate.guide;
+}
+
 /** Whether any layer above the search field is open. */
 export function anyLayerOpen(layers: PanelLayers): boolean {
   return (
