@@ -9,6 +9,7 @@ mod dsa;
 mod hotkey;
 mod picker;
 mod platform;
+mod practice;
 mod search;
 mod share;
 mod storage;
@@ -337,6 +338,7 @@ pub fn run() {
                 settings_window.on_window_event(move |event| {
                     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                         api.prevent_close();
+                        practice::end_for_window("settings");
                         let _ = s.hide();
                     }
                 });
@@ -499,6 +501,8 @@ pub fn run() {
             commands::picker_snapshot,
             commands::get_paste_support,
             commands::request_paste_permission,
+            commands::set_quick_paste_practice,
+            commands::quick_paste_practice_layout,
             clipboard::gch::get_gch_status,
             platform::detect::get_backend_status,
             commands::open_settings,

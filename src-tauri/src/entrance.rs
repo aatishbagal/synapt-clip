@@ -52,6 +52,8 @@ pub async fn hide_and_wait(window: &WebviewWindow) {
 
 /// Reset the webview to its entrance start state, then hide the window.
 pub fn hide(window: &WebviewWindow) {
+    // A tutorial in the panel ends with it, so the shortcut opens Quick Paste.
+    crate::practice::end_for_window(window.label());
     let generation = SHOW_GENERATION.load(Ordering::SeqCst);
     if let Err(e) = window.emit(WILL_HIDE_EVENT, ()) {
         tracing::warn!("could not emit {WILL_HIDE_EVENT}: {e}");

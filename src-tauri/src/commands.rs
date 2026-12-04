@@ -588,6 +588,35 @@ pub fn get_paste_support() -> crate::platform::paste::PasteSupport {
     crate::platform::paste::support()
 }
 
+/// Start, renew or stop Quick Paste practice for the calling window. While it
+/// runs and that window has focus, the Quick Paste shortcut is sent to the
+/// window as a practice press instead of opening Quick Paste. Memory only.
+#[tauri::command]
+pub fn set_quick_paste_practice(window: tauri::WebviewWindow, on: bool) {
+    if on {
+        crate::practice::start(window.label());
+    } else {
+        crate::practice::stop(window.label());
+    }
+}
+
+/// The layout Quick Paste would use for `style` and `count` in an area of
+/// `max_width` by `max_height`, for the practice in the tutorial. Reads
+/// nothing and writes nothing.
+#[tauri::command]
+pub fn quick_paste_practice_layout(
+    style: String,
+    count: usize,
+    max_width: f64,
+    max_height: f64,
+) -> crate::picker::window::PickerLayout {
+    use crate::picker::settings::{PickerStyle, ALLOWED_COUNTS};
+    let style = PickerStyle::parse(&style).unwrap_or_default();
+    let count = count.min(ALLOWED_COUNTS[ALLOWED_COUNTS.len() - 1]);
+    let area = synapt_core::placement::LogicalSize { width: max_width, height: max_height };
+    crate::picker::window::picker_layout(style, count, Some(area))
+}
+
 /// Show the system permission prompt that automatic paste needs. Only called
 /// when the user asks; nothing prompts at startup. On macOS it also opens the
 /// Accessibility page of System Settings, because macOS shows its own prompt
@@ -649,6 +678,7 @@ pub async fn hide_window(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub async fn close_settings(app: AppHandle) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("settings") {
+        crate::practice::end_for_window("settings");
         window.hide().map_err(|e| e.to_string())?;
     }
     Ok(())

@@ -299,7 +299,7 @@ Tailwind `transition-colors` and the `.panel-root` fade now use `--ease-standard
 - 50 (`z-50`) - context menu
 - 500 - receive popup
 - 1000 - Select popup
-- 2000 - What's New modal
+- 2000 - What's New modal, keyboard shortcut guide and Quick Paste tutorial (one at a time)
 
 ## Panel Layout
 
@@ -528,6 +528,16 @@ Three designs read the same snapshot and the keyboard model in `src/picker/keybo
 - Escape, Close or a backdrop click close only the guide; focus stays inside while open and returns to the search field
 - Content is one array in `src/panel/shortcuts.ts` (unit tested), with the panel and picker shortcuts read from settings and the platform's modifier names
 - Key labels are plain muted monospace text, never pills. It does not open over What's New or a crash report
+
+### Quick Paste Tutorial
+
+- `QuickPasteTutorial`, a modal built like What's New: `--backdrop`, a 600px `--surface` card (narrower windows: 16px from the edges, scrolls if short), 1px `--border`, 8px radius, 24px padding, the fade and spring presets (fade only under reduced motion), focus trapped while open and returned on close
+- Opens over the window that asked for it: the panel (What's New), the Settings window (Show tutorial) or onboarding. Never over another modal or the crash popup
+- Steps: intro with the animated graphic (aria-hidden) and the user's shortcut, open, move, choose, Escape, the macOS Accessibility step only when it is not granted, done. Progress is quiet text ("Step 2 of 6"), never dots or pills. Back, Start over, and "Skip this step" on every practice step
+- The practice box is drawn with the real `ClipCells` (`src/picker/ClipCells.tsx`) and `keyboard.ts`, in the user's style and count, with made-up clips; Rust sizes it (`quick_paste_practice_layout`) for the space in the card. The chosen clip lands in a read-only practice text field (`--bg` fill, 1px `--border`, 6px radius)
+- Escape cancels an open practice first, then closes the tutorial
+- While open and focused, the real Quick Paste shortcut is redirected to it (`practice.rs`); nothing is unregistered, and the redirect ends with the tutorial, its window hiding or losing focus, or a 3 minute timeout renewed every minute
+- It only calls the commands in `src/tutorial/bridge.ts`, none of which touch clips, the clipboard or history
 
 ### Receive Popup
 

@@ -208,7 +208,10 @@ fn activate(app: &AppHandle, token: Option<String>, timestamp: u32) {
 fn dispatch(app: &AppHandle, slot: HotkeySlot, token: Option<String>, timestamp: u32) {
     match slot {
         HotkeySlot::Panel => activate(app, token, timestamp),
-        HotkeySlot::Picker => crate::picker::on_hotkey(app, token, timestamp),
+        HotkeySlot::Picker => match crate::practice::route(app) {
+            crate::practice::Route::Practice(owner) => crate::practice::forward(app, &owner),
+            crate::practice::Route::QuickPaste => crate::picker::on_hotkey(app, token, timestamp),
+        },
     }
 }
 
