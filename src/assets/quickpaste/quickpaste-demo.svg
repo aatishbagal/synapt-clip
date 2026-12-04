@@ -1,0 +1,142 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="960" height="560" role="img" class="qp-root">
+<title>Animation of Quick Paste: a row of recent clips opens over an app, the highlight steps from clip to clip, and the chosen clip is pasted into the app's text field.</title>
+<desc>An app window with an empty text field is in front. The Quick Paste picker opens at the bottom centre of the screen with five recent clips in a row, the newest first and highlighted. Pressing the shortcut again moves the highlight one clip to the right, three times. Letting go of the shortcut closes the picker, and the highlighted clip's text appears in the text field. The picture then holds before it starts again.</desc>
+<style>
+/* Colours. Shapes use the app's token names (--bg, --surface, ...). Inside the
+   app those are inherited from the page, so the app theme wins. On their own
+   (an img tag, a page without the tokens) the --qp- defaults below apply:
+   dark, or light when the system prefers light. The defaults must not use the
+   token names themselves: a value set here would hide the app's inherited one. */
+.qp-root{--qp-bg:#1a1a1a;--qp-surface:#242424;--qp-surface-hover:#2a2a2a;--qp-text:#ffffff;--qp-muted:#919191;--qp-border:#333333;--qp-accent:#4f8ff7}
+@media (prefers-color-scheme:light){.qp-root{--qp-bg:#f5f5f5;--qp-surface:#ffffff;--qp-surface-hover:#ececec;--qp-text:#111111;--qp-muted:#666666;--qp-border:#e0e0e0;--qp-accent:#2160eb}}
+.qp-demo>.qp-root{display:block;width:100%;height:auto}
+.qp-bg{fill:var(--bg,var(--qp-bg))}
+.qp-sf{fill:var(--surface,var(--qp-surface))}
+.qp-hv{fill:var(--surface-hover,var(--qp-surface-hover))}
+.qp-ln{fill:none;stroke:var(--border,var(--qp-border))}
+.qp-tx{fill:var(--text,var(--qp-text));fill-opacity:.55}
+.qp-mu{fill:var(--muted,var(--qp-muted));fill-opacity:.6}
+.qp-fd{fill:var(--surface,var(--qp-surface));stroke:var(--accent,var(--qp-accent))}
+.qp-ring{fill:none;stroke:var(--accent,var(--qp-accent));stroke-opacity:.6;stroke-width:2}
+.qp-caret{fill:var(--text,var(--qp-text))}
+.qp-paste{fill:var(--text,var(--qp-text));fill-opacity:.8}
+
+/* Still frame. With no animation running (reduced motion, the static file)
+   these values show: the picker open with the fourth clip highlighted and the
+   text field still empty. */
+.qp-sel{opacity:0}
+.qp-f4{opacity:1}
+.qp-s1,.qp-s2,.qp-s3,.qp-s4{transform-origin:0 0}
+.qp-s4{transform:scale(1.04)}
+.qp-paste{opacity:0}
+
+/* qp-motion-start */
+.qp-a{animation-duration:8s;animation-iteration-count:infinite;animation-fill-mode:both;animation-timing-function:cubic-bezier(.25,.1,.25,1)}
+.qp-pick{animation-name:qp-pick}
+.qp-f1{animation-name:qp-f1}.qp-s1{animation-name:qp-s1}
+.qp-f2{animation-name:qp-f2}.qp-s2{animation-name:qp-s2}
+.qp-f3{animation-name:qp-f3}.qp-s3{animation-name:qp-s3}
+.qp-f4{animation-name:qp-f4}.qp-s4{animation-name:qp-s4}
+.qp-paste{animation-name:qp-paste}
+.qp-cm{animation-name:qp-cm}
+/* Hosts: .qp-once plays once and holds the last frame, .qp-paused stops,
+   .qp-still shows the still frame. */
+.qp-once .qp-a{animation-iteration-count:1}
+.qp-paused .qp-a{animation-play-state:paused}
+.qp-still .qp-a{animation:none!important}
+@media (prefers-reduced-motion:reduce){.qp-a{animation:none!important}}
+
+/* Timeline, 8s (1% = 80ms). A highlight change is 100ms for the fill and
+   150ms for the scale, as in the picker's CSS.
+   0.0-0.6s  app in front, empty text field
+   0.6-0.7s  picker shows, newest clip highlighted
+   1.8s      highlight moves to clip 2
+   2.6s      highlight moves to clip 3
+   3.4s      highlight moves to clip 4
+   4.6-4.7s  shortcut let go: picker closes
+   4.7-4.8s  clip 4's text lands in the field
+   4.8-8.0s  hold, then start again */
+@keyframes qp-pick{0%,7.5%{opacity:0}8.75%,57.5%{opacity:1}58.75%,100%{opacity:0}}
+@keyframes qp-f1{0%,22.5%{opacity:1}23.75%,100%{opacity:0}}
+@keyframes qp-s1{0%,22.5%{transform:scale(1.04)}24.375%,100%{transform:scale(1)}}
+@keyframes qp-f2{0%,22.5%{opacity:0}23.75%,32.5%{opacity:1}33.75%,100%{opacity:0}}
+@keyframes qp-s2{0%,22.5%{transform:scale(1)}24.375%,32.5%{transform:scale(1.04)}34.375%,100%{transform:scale(1)}}
+@keyframes qp-f3{0%,32.5%{opacity:0}33.75%,42.5%{opacity:1}43.75%,100%{opacity:0}}
+@keyframes qp-s3{0%,32.5%{transform:scale(1)}34.375%,42.5%{transform:scale(1.04)}44.375%,100%{transform:scale(1)}}
+@keyframes qp-f4{0%,42.5%{opacity:0}43.75%,100%{opacity:1}}
+@keyframes qp-s4{0%,42.5%{transform:scale(1)}44.375%,100%{transform:scale(1.04)}}
+@keyframes qp-paste{0%,58.75%{opacity:0}60%,100%{opacity:1}}
+@keyframes qp-cm{0%,58.75%{transform:translateX(0)}58.76%,100%{transform:translateX(396px)}}
+/* qp-motion-end */
+</style>
+
+<!-- App window: title bar, text, the focused text field, more text. -->
+<g transform="translate(120 24)">
+<rect class="qp-bg" width="720" height="444" rx="8"/>
+<path class="qp-sf" d="M8 0h704a8 8 0 0 1 8 8v28H0V8a8 8 0 0 1 8-8z"/>
+<path class="qp-ln" d="M0 36.5h720"/>
+<rect class="qp-mu" x="300" y="14" width="120" height="8" rx="2"/>
+<rect class="qp-mu" x="32" y="64" width="560" height="8" rx="2"/>
+<rect class="qp-mu" x="32" y="88" width="616" height="8" rx="2"/>
+<rect class="qp-mu" x="32" y="112" width="584" height="8" rx="2"/>
+<rect class="qp-mu" x="32" y="136" width="352" height="8" rx="2"/>
+<rect class="qp-fd" x="32.5" y="168.5" width="655" height="47" rx="8"/>
+<rect class="qp-a qp-paste" x="46" y="188" width="392" height="8" rx="2"/>
+<rect class="qp-a qp-cm qp-caret" x="46" y="180" width="2" height="24"/>
+<rect class="qp-mu" x="32" y="248" width="600" height="8" rx="2"/>
+<rect class="qp-mu" x="32" y="272" width="520" height="8" rx="2"/>
+<rect class="qp-mu" x="32" y="296" width="640" height="8" rx="2"/>
+<rect class="qp-mu" x="32" y="320" width="480" height="8" rx="2"/>
+<rect class="qp-mu" x="32" y="344" width="300" height="8" rx="2"/>
+<rect class="qp-ln" x=".5" y=".5" width="719" height="443" rx="8"/>
+</g>
+
+<!-- Picker, horizontal design with the default five clips, drawn in the
+     picker's own pixels and scaled to 0.9: a 928x136 window (five 176x88
+     cards, 8px gap and padding, 32px footer), placed at the bottom centre. -->
+<g transform="translate(62.4 414) scale(.9)">
+<g class="qp-a qp-pick">
+<rect class="qp-bg" x=".5" y=".5" width="927" height="135" rx="8"/>
+<rect class="qp-ln" x=".5" y=".5" width="927" height="135" rx="8"/>
+<path class="qp-ln" d="M1 104.5h926"/>
+<rect class="qp-mu" x="12" y="116" width="280" height="8" rx="2"/>
+
+<!-- Cards, centred on their own origin so the 1.04 scale grows from the middle.
+     Each: fill, selected layer (fill and ring), preview lines, age line. -->
+<g transform="translate(96 52)"><g class="qp-a qp-s1">
+<rect class="qp-sf" x="-88" y="-44" width="176" height="88" rx="6"/>
+<g class="qp-a qp-sel qp-f1"><rect class="qp-hv" x="-88" y="-44" width="176" height="88" rx="6"/><rect class="qp-ring" x="-90" y="-46" width="180" height="92" rx="8"/></g>
+<rect class="qp-tx" x="-80" y="-32" width="152" height="8" rx="2"/>
+<rect class="qp-tx" x="-80" y="-16" width="136" height="8" rx="2"/>
+<rect class="qp-tx" x="-80" y="0" width="88" height="8" rx="2"/>
+<rect class="qp-mu" x="-80" y="24" width="40" height="8" rx="2"/>
+</g></g>
+<g transform="translate(280 52)"><g class="qp-a qp-s2">
+<rect class="qp-sf" x="-88" y="-44" width="176" height="88" rx="6"/>
+<g class="qp-a qp-sel qp-f2"><rect class="qp-hv" x="-88" y="-44" width="176" height="88" rx="6"/><rect class="qp-ring" x="-90" y="-46" width="180" height="92" rx="8"/></g>
+<rect class="qp-tx" x="-80" y="-32" width="120" height="8" rx="2"/>
+<rect class="qp-mu" x="-80" y="24" width="48" height="8" rx="2"/>
+</g></g>
+<g transform="translate(464 52)"><g class="qp-a qp-s3">
+<rect class="qp-sf" x="-88" y="-44" width="176" height="88" rx="6"/>
+<g class="qp-a qp-sel qp-f3"><rect class="qp-hv" x="-88" y="-44" width="176" height="88" rx="6"/><rect class="qp-ring" x="-90" y="-46" width="180" height="92" rx="8"/></g>
+<rect class="qp-tx" x="-80" y="-32" width="160" height="8" rx="2"/>
+<rect class="qp-tx" x="-80" y="-16" width="104" height="8" rx="2"/>
+<rect class="qp-mu" x="-80" y="24" width="40" height="8" rx="2"/>
+</g></g>
+<g transform="translate(648 52)"><g class="qp-a qp-s4">
+<rect class="qp-sf" x="-88" y="-44" width="176" height="88" rx="6"/>
+<g class="qp-a qp-sel qp-f4"><rect class="qp-hv" x="-88" y="-44" width="176" height="88" rx="6"/><rect class="qp-ring" x="-90" y="-46" width="180" height="92" rx="8"/></g>
+<rect class="qp-tx" x="-80" y="-32" width="144" height="8" rx="2"/>
+<rect class="qp-tx" x="-80" y="-16" width="152" height="8" rx="2"/>
+<rect class="qp-tx" x="-80" y="0" width="64" height="8" rx="2"/>
+<rect class="qp-mu" x="-80" y="24" width="56" height="8" rx="2"/>
+</g></g>
+<g transform="translate(832 52)">
+<rect class="qp-sf" x="-88" y="-44" width="176" height="88" rx="6"/>
+<rect class="qp-tx" x="-80" y="-32" width="96" height="8" rx="2"/>
+<rect class="qp-mu" x="-80" y="24" width="48" height="8" rx="2"/>
+</g>
+</g>
+</g>
+</svg>
