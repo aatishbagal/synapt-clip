@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  COUNT_OPTIONS,
   boolSetting,
   enterPasteCaption,
   hotkeyErrorMessage,
@@ -43,4 +44,12 @@ test("Enter paste caption only when paste cannot work", () => {
   assert.equal(enterPasteCaption({ kind: "granted" }), null);
   assert.match(enterPasteCaption({ kind: "needs_permission" }) ?? "", /Enter copies the clip/);
   assert.equal(enterPasteCaption({ kind: "limited", text: "Nope." }), "Nope. Enter copies the clip instead.");
+});
+
+test("clip counts offered are 3, 6 and 9", () => {
+  assert.deepEqual(
+    COUNT_OPTIONS.map((o) => o.value),
+    ["3", "6", "9"],
+  );
+  assert.ok(COUNT_OPTIONS.every((o) => o.label === `${o.value} clips`));
 });

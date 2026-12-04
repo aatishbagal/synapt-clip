@@ -2,7 +2,7 @@
 // (src/picker/design.test.ts). Sizes are not here: Rust sends them in the
 // snapshot's layout, the one place they are defined.
 import type { HeldState } from "./keyboard.ts";
-import type { PickerItem, PickerStyle } from "../types/picker.ts";
+import type { PickerItem, PickerLayout, PickerStyle } from "../types/picker.ts";
 
 /** How one design draws its clips. */
 export interface Design {
@@ -30,6 +30,16 @@ export function designFor(style: PickerStyle): Design {
 export function cellPosition(index: number, columns: number): { row: number; column: number } {
   const perRow = Math.max(1, columns);
   return { row: Math.floor(index / perRow) + 1, column: (index % perRow) + 1 };
+}
+
+/** CSS overflow for the clip area: it scrolls only along an axis the layout says does not fit. */
+export function clipAreaOverflow(
+  layout: Pick<PickerLayout, "scroll_x" | "scroll_y">,
+): { overflowX: "auto" | "hidden"; overflowY: "auto" | "hidden" } {
+  return {
+    overflowX: layout.scroll_x ? "auto" : "hidden",
+    overflowY: layout.scroll_y ? "auto" : "hidden",
+  };
 }
 
 /** The label of a key from its `KeyboardEvent.code`: KeyV is V, Digit1 is 1. */

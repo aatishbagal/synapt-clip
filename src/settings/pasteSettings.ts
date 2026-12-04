@@ -15,7 +15,8 @@ export const POSITION_OPTIONS: Option[] = [
 
 export const COUNT_OPTIONS: Option[] = [
   { value: "3", label: "3 clips" },
-  { value: "5", label: "5 clips" },
+  { value: "6", label: "6 clips" },
+  { value: "9", label: "9 clips" },
 ];
 
 export const STYLE_OPTIONS: Option[] = [

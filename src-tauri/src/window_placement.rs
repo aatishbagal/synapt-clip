@@ -247,6 +247,54 @@ pub fn position_picker_before_show(
     }
 }
 
+/// The room the paste picker may take, in logical pixels: the usable area of
+/// the screen it will open on, less [`PICKER_MARGIN`] on every side. When the
+/// compositor places it (Wayland), the smallest screen is used so it fits on
+/// any of them. None when the screens cannot be read.
+pub fn picker_area(window: &tauri::WebviewWindow) -> Option<LogicalSize> {
+    let monitors = window.available_monitors().ok()?;
+    let primary = window.primary_monitor().ok().flatten();
+    let infos: Vec<MonitorInfo> =
+        monitors.iter().map(|m| to_monitor_info(m, primary.as_ref())).collect();
+    let chosen = match decide_picker(cached_mode(), &current_support()) {
+        PickerPlacement::Place(mode) => {
+            let primary_scale = primary.as_ref().map(|p| p.scale_factor()).unwrap_or(1.0);
+            let cursor = window
+                .cursor_position()
+                .ok()
+                .map(|c| cursor_point(c.x, c.y, primary_scale));
+            placement::pick_monitor(&infos, cursor, mode).map(|m| area_inside(m, PICKER_MARGIN))
+        }
+        PickerPlacement::Skip => smallest_area(&infos, PICKER_MARGIN),
+    };
+    if chosen.is_none() {
+        tracing::debug!("placement: no screens reported, the picker keeps its natural size");
+    }
+    chosen
+}
+
+/// A monitor's usable area in logical pixels, less `margin` on each side.
+fn area_inside(monitor: &MonitorInfo, margin: f64) -> LogicalSize {
+    let scale = if monitor.scale_factor.is_finite() && monitor.scale_factor > 0.0 {
+        monitor.scale_factor
+    } else {
+        1.0
+    };
+    let area = monitor.usable_area();
+    LogicalSize {
+        width: (f64::from(area.width) / scale - 2.0 * margin).max(0.0),
+        height: (f64::from(area.height) / scale - 2.0 * margin).max(0.0),
+    }
+}
+
+/// The smallest usable area of all monitors, each less `margin` on every side.
+fn smallest_area(monitors: &[MonitorInfo], margin: f64) -> Option<LogicalSize> {
+    monitors.iter().map(|m| area_inside(m, margin)).reduce(|a, b| LogicalSize {
+        width: a.width.min(b.width),
+        height: a.height.min(b.height),
+    })
+}
+
 fn place_picker(
     window: &tauri::WebviewWindow,
     mode: ScreenMode,
@@ -434,6 +482,30 @@ mod tests {
         .expect("placement");
         assert!(!chosen.is_primary);
         assert_eq!(frame, Rect { x: 1728 + 920, y: -175 + 1415 - 220 - 24, width: 720, height: 220 });
+    }
+
+    #[test]
+    fn picker_area_is_the_usable_area_less_margins() {
+        let retina = MonitorInfo {
+            bounds: Rect { x: 0, y: 0, width: 4112, height: 2658 },
+            work_area: Rect { x: 0, y: 76, width: 4112, height: 2470 },
+            scale_factor: 2.0,
+            is_primary: true,
+        };
+        assert_eq!(area_inside(&retina, PICKER_MARGIN), LogicalSize { width: 2008.0, height: 1187.0 });
+        let dell = MonitorInfo {
+            bounds: Rect { x: 2056, y: 0, width: 1920, height: 1080 },
+            work_area: Rect { x: 0, y: 0, width: 0, height: 0 },
+            scale_factor: 0.0,
+            is_primary: false,
+        };
+        // An empty work area falls back to the bounds; a bad scale counts as 1.
+        assert_eq!(area_inside(&dell, PICKER_MARGIN), LogicalSize { width: 1872.0, height: 1032.0 });
+        assert_eq!(
+            smallest_area(&[retina, dell], PICKER_MARGIN),
+            Some(LogicalSize { width: 1872.0, height: 1032.0 })
+        );
+        assert_eq!(smallest_area(&[], PICKER_MARGIN), None);
     }
 
     #[test]

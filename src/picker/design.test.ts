@@ -1,7 +1,7 @@
 // Tests for the picker designs. Run with `npm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cellPosition, designFor, itemFlags, itemLabel, keyHint, keyLabel } from "./design.ts";
+import { cellPosition, clipAreaOverflow, designFor, itemFlags, itemLabel, keyHint, keyLabel } from "./design.ts";
 import type { PickerItem } from "../types/picker.ts";
 
 function item(extra: Partial<PickerItem> = {}): PickerItem {
@@ -31,7 +31,7 @@ test("key labels come from the physical key", () => {
 });
 
 test("the hint is written from the actual keys", () => {
-  const base = { forwardCode: "KeyV", shiftReverses: true, held: "held" as const, willPaste: true, count: 5 };
+  const base = { forwardCode: "KeyV", shiftReverses: true, held: "held" as const, willPaste: true, count: 6 };
   assert.equal(keyHint(base), "V next, Shift back, release to paste, Esc cancel");
   assert.equal(keyHint({ ...base, shiftReverses: false }), "V next, release to paste, Esc cancel");
   assert.equal(keyHint({ ...base, willPaste: false }), "V next, Shift back, release to copy, Esc cancel");
@@ -47,4 +47,16 @@ test("flags and names are plain text", () => {
   assert.equal(itemLabel(item({ pinned: true }), "just now"), "hello, just now, Pinned");
   assert.equal(itemLabel(item({ preview: "" }), "just now"), "Empty clip, just now");
   assert.ok(itemLabel(item({ preview: "x".repeat(300) }), "").endsWith("..."));
+});
+
+test("the clip area scrolls only along an axis that does not fit", () => {
+  assert.deepEqual(clipAreaOverflow({ scroll_x: false, scroll_y: false }), { overflowX: "hidden", overflowY: "hidden" });
+  assert.deepEqual(clipAreaOverflow({ scroll_x: true, scroll_y: false }), { overflowX: "auto", overflowY: "hidden" });
+  assert.deepEqual(clipAreaOverflow({ scroll_x: false, scroll_y: true }), { overflowX: "hidden", overflowY: "auto" });
+});
+
+test("a partial last grid row stays left aligned", () => {
+  // Seven clips in three columns: the seventh starts the third row in column 1.
+  assert.deepEqual(cellPosition(6, 3), { row: 3, column: 1 });
+  assert.deepEqual(cellPosition(8, 3), { row: 3, column: 3 });
 });

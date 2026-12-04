@@ -496,13 +496,16 @@ Its own small window (`src/picker/PickerView.tsx`), opened by the paste picker s
 Three designs read the same snapshot and the keyboard model in `src/picker/keyboard.ts`;
 `paste_picker_style` is read when the picker opens.
 
-| Design | Cell | 5 clips | 3 clips |
-|---|---|---|---|
-| Horizontal | 176x88 card, 3-line preview, selected card scales to 1.04 | 928x136 | 560x136 |
-| Vertical | full-width `.list-row`, 56px, 2-line preview, age on the right | 480x328 | 480x216 |
-| Grid | 176x72 card, 2-line preview, 3 per row | 560x200 | 560x120 |
+`paste_picker_count` is 3, 6 or 9 (default 6); any other stored value reads as 6.
 
-- Sizes are defined once, in Rust (`picker::window::picker_layout`), from the number of clips actually shown, and sent in the snapshot as `layout`; the window is sized before it is placed and shown, and the view never measures. 8px gap and padding, 32px footer, never narrower than 360px
+| Design | Cell | 3 clips | 6 clips | 9 clips |
+|---|---|---|---|---|
+| Horizontal | 176x88 card, 3-line preview, selected card scales to 1.04 | 560x136 | 1112x136 | 1664x136 |
+| Vertical | full-width `.list-row`, 56px, 2-line preview, age on the right | 480x216 | 480x384 | 480x552 |
+| Grid | 176x72 card, 2-line preview, always 3 per row | 560x120 | 560x200 | 560x280 |
+
+- Sizes are defined once, in Rust (`picker::window::picker_layout`), from the number of clips actually shown and the usable area of the screen it opens on (less the 24px placement margin), and sent in the snapshot as `layout`; the window is sized before it is placed and shown, and the view never measures. 8px gap and padding, 32px footer, never narrower than 360px
+- When the natural size does not fit the screen, cards narrow down to 136px, then the clip area scrolls (`scroll_x`, `scroll_y` in the layout) with an 8px scrollbar in 12px of reserved room, and the highlighted clip is scrolled into view (instantly under reduced motion). Grid keeps 3 columns; a partial last row is left aligned with empty cells
 - `.picker-card`: `--surface` fill, 6px radius; selected is `--surface-hover` plus the focus ring, never a shadow or border. Vertical rows use the panel's selected row
 - Each clip: preview (monospace for the Code category), then muted age and "Pinned" or "Received"
 - Footer: a muted key hint written from the real shortcut ("V next, Shift back, release to paste, Esc cancel"), replaced by what happened (copied only, permission needed with Enable, failed)

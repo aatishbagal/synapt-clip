@@ -81,7 +81,9 @@ impl PickerStyle {
 }
 
 /// Clip counts the picker accepts.
-pub const ALLOWED_COUNTS: [usize; 2] = [3, 5];
+pub const ALLOWED_COUNTS: [usize; 3] = [3, 6, 9];
+/// Clip count used when nothing valid is stored.
+pub const DEFAULT_COUNT: usize = 6;
 
 /// Every paste picker preference, with defaults filled in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -107,7 +109,7 @@ impl Default for PickerSettings {
         Self {
             hotkey: DEFAULT_HOTKEY.to_string(),
             position: PickerPosition::default(),
-            count: 5,
+            count: DEFAULT_COUNT,
             include_pinned: false,
             include_received: false,
             style: PickerStyle::default(),
@@ -215,7 +217,7 @@ pub fn validate_generic(key: &str, value: &str) -> Result<(), String> {
     } else {
         let allowed = match key {
             POSITION_KEY => "bottom_center, top_center or near_cursor",
-            COUNT_KEY => "3 or 5",
+            COUNT_KEY => "3, 6 or 9",
             STYLE_KEY => "horizontal, vertical or grid",
             PANEL_ENTER_ACTION_KEY => "copy or paste",
             _ => "true or false",
@@ -253,7 +255,7 @@ mod tests {
         let d = PickerSettings::default();
         assert_eq!(d.hotkey, "Ctrl+Alt+V");
         assert_eq!(d.position, PickerPosition::BottomCenter);
-        assert_eq!(d.count, 5);
+        assert_eq!(d.count, 6);
         assert!(!d.include_pinned);
         assert!(!d.include_received);
         assert_eq!(d.style, PickerStyle::Horizontal);
@@ -277,7 +279,7 @@ mod tests {
         .collect();
         let s = PickerSettings::from_map(&map);
         assert_eq!(s.position, PickerPosition::NearCursor);
-        assert_eq!(s.count, 5, "4 is not allowed, the default stays");
+        assert_eq!(s.count, 6, "4 is not allowed, the default stays");
         assert!(s.include_pinned);
         assert!(!s.include_received, "yes is not a bool value");
         assert_eq!(s.style, PickerStyle::Grid);
@@ -299,7 +301,8 @@ mod tests {
             (POSITION_KEY, "top_center"),
             (POSITION_KEY, "near_cursor"),
             (COUNT_KEY, "3"),
-            (COUNT_KEY, "5"),
+            (COUNT_KEY, "6"),
+            (COUNT_KEY, "9"),
             (INCLUDE_PINNED_KEY, "true"),
             (INCLUDE_RECEIVED_KEY, "false"),
             (STYLE_KEY, "horizontal"),
@@ -320,7 +323,11 @@ mod tests {
             (POSITION_KEY, "center"),
             (POSITION_KEY, "Bottom_Center"),
             (COUNT_KEY, "0"),
+            (COUNT_KEY, "5"),
             (COUNT_KEY, "10"),
+            (COUNT_KEY, "18446744073709551616"),
+            (COUNT_KEY, "-6"),
+            (COUNT_KEY, " 6"),
             (COUNT_KEY, "five"),
             (INCLUDE_PINNED_KEY, "1"),
             (STYLE_KEY, "list"),
@@ -340,6 +347,26 @@ mod tests {
         assert!(is_picker_key(HOTKEY_KEY));
         assert!(!is_picker_key("hotkey"));
         assert!(!is_picker_key("window_screen"));
+    }
+
+    #[test]
+    fn counts_from_earlier_builds_fall_back_to_six() {
+        for stored in ["5", "0", "4", "12", "99999999999999999999", "abc", ""] {
+            let map: HashMap<String, String> =
+                [(COUNT_KEY.to_string(), stored.to_string())].into_iter().collect();
+            assert_eq!(PickerSettings::from_map(&map).count, 6, "stored {stored:?}");
+        }
+        for allowed in ALLOWED_COUNTS {
+            let map: HashMap<String, String> =
+                [(COUNT_KEY.to_string(), allowed.to_string())].into_iter().collect();
+            assert_eq!(PickerSettings::from_map(&map).count, allowed);
+        }
+    }
+
+    #[test]
+    fn refused_count_names_the_allowed_values() {
+        let err = validate_generic(COUNT_KEY, "5").err().unwrap_or_default();
+        assert!(err.contains("3, 6 or 9"), "{err}");
     }
 
     #[test]

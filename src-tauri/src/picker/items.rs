@@ -182,6 +182,17 @@ mod tests {
     }
 
     #[test]
+    fn every_allowed_count_sizes_the_snapshot() {
+        for count in crate::picker::settings::ALLOWED_COUNTS {
+            let clips = (1..=12).rev().map(|i| clip(i, "x")).collect();
+            let (entries, items) = build_items(clips, &rules(count, false, false), now());
+            assert_eq!((entries.len(), items.len()), (count, count));
+            let few = (1..=2).rev().map(|i| clip(i, "x")).collect();
+            assert_eq!(build_items(few, &rules(count, false, false), now()).1.len(), 2);
+        }
+    }
+
+    #[test]
     fn pinned_and_received_switches() {
         let mut pinned = clip(3, "pinned");
         pinned.pinned = true;

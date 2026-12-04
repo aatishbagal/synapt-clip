@@ -7,7 +7,16 @@ import { listen } from "@tauri-apps/api/event";
 import { applyTheme, type Theme } from "../App";
 import { relativeTime } from "../utils/time";
 import type { ChooseResult, PasteSupport, PickerItem, PickerSnapshot } from "../types/picker";
-import { cellPosition, designFor, itemFlags, itemLabel, keyHint, type Design } from "./design";
+import { useReducedMotion } from "motion/react";
+import {
+  cellPosition,
+  clipAreaOverflow,
+  designFor,
+  itemFlags,
+  itemLabel,
+  keyHint,
+  type Design,
+} from "./design";
 import {
   initialState,
   onForward,
@@ -201,7 +210,7 @@ export function PickerView() {
       className="h-screen flex flex-col overflow-hidden rounded-lg"
       style={{ backgroundColor: "var(--bg)", border: "1px solid var(--border)" }}
     >
-      <div className="flex-1 min-h-0" style={{ padding: AREA_PADDING }}>
+      <div className="flex-1 min-h-0">
         {snapshot && items.length > 0 ? (
           <ClipCells
             snapshot={snapshot}
@@ -210,7 +219,10 @@ export function PickerView() {
             onChoose={choose}
           />
         ) : (
-          <p className="h-full flex items-center justify-center text-[13px]" style={{ color: "var(--muted)" }}>
+          <p
+            className="h-full flex items-center justify-center text-[13px]"
+            style={{ color: "var(--muted)", padding: AREA_PADDING }}
+          >
             Nothing copied yet
           </p>
         )}
@@ -240,21 +252,42 @@ interface ClipCellsProps {
   onChoose: (index: number) => void;
 }
 
-/** The clips in the cells the snapshot's layout gives. */
+/**
+ * The clips in the cells the snapshot's layout gives. When the layout says the
+ * clips do not fit the window, the area scrolls and the highlighted clip is
+ * kept in view.
+ */
 function ClipCells({ snapshot, items, selected, onChoose }: ClipCellsProps) {
   const { layout } = snapshot;
   const design = designFor(snapshot.style);
   const gap = design.cell === "row" ? 0 : 8;
+  const reduceMotion = useReducedMotion() === true;
+  const areaRef = useRef<HTMLDivElement>(null);
+  const scrolls = layout.scroll_x || layout.scroll_y;
+
+  useEffect(() => {
+    if (!scrolls) return;
+    const cell = areaRef.current?.querySelector<HTMLElement>(`#picker-clip-${selected}`);
+    cell?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: reduceMotion ? "auto" : "smooth" });
+  }, [selected, scrolls, reduceMotion]);
+
   return (
+    <div
+      ref={areaRef}
+      className="picker-clip-area h-full"
+      style={{ padding: AREA_PADDING, scrollPadding: AREA_PADDING, ...clipAreaOverflow(layout) }}
+    >
     <div
       role="listbox"
       aria-label="Recent clips"
       aria-activedescendant={`picker-clip-${selected}`}
-      className="h-full grid content-start justify-center"
+      className="grid content-start"
       style={{
         gridTemplateColumns: `repeat(${layout.columns}, ${layout.cell_width}px)`,
         gridAutoRows: `${layout.cell_height}px`,
         gap,
+        width: "max-content",
+        marginInline: "auto",
       }}
     >
       {items.map((item, i) => (
@@ -268,6 +301,7 @@ function ClipCells({ snapshot, items, selected, onChoose }: ClipCellsProps) {
           onChoose={() => onChoose(i)}
         />
       ))}
+    </div>
     </div>
   );
 }

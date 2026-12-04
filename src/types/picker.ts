@@ -23,6 +23,10 @@ export interface PickerLayout {
   rows: number;
   cell_width: number;
   cell_height: number;
+  /** The clips are wider than the window and scroll sideways. */
+  scroll_x: boolean;
+  /** The clips are taller than the window and scroll up and down. */
+  scroll_y: boolean;
 }
 
 /** What the picker gets when it opens. Mirrors `picker::PickerSnapshot`. */

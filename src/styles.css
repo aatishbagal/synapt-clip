@@ -382,6 +382,17 @@ html[data-window="panel"] body {
     transform: scale(1.04);
   }
 
+  /* A clip area that does not fit scrolls; its bar is wide enough to grab and
+     fits the room Rust leaves for it (picker::window::SCROLLBAR_ROOM). */
+  .picker-clip-area::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  .picker-clip-area::-webkit-scrollbar-thumb {
+    border-radius: 4px;
+  }
+
   /* Vertical design rows: 56px tall, so a little less padding than the list. */
   .picker-row {
     min-height: 0;

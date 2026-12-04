@@ -230,9 +230,11 @@ async fn open(app: &AppHandle, token: Option<String>, timestamp: u32) -> Result<
         .map_err(|e| format!("could not read clips: {e}"))?;
     let (entries, items) = items::build_items(clips, &rules, chrono::Utc::now());
     let item_count = items.len();
-    let layout = window::picker_layout(settings.style, item_count);
 
     let window = window::ensure(app)?;
+    // Sized for the screen it opens on, before it is placed and shown.
+    let area = crate::window_placement::picker_area(&window);
+    let layout = window::picker_layout(settings.style, item_count, area);
     let support = crate::platform::paste::support();
     let held = held_state(crate::platform::paste::modifiers_held());
     let paste_note = if !settings.auto_paste {
