@@ -1,8 +1,11 @@
 // The Quick Paste tutorial as pure functions (src/tutorial/practice.test.ts).
 //
-// The practice Quick Paste uses the real keyboard model (../picker/keyboard.ts)
-// over made-up clips held here, in memory. Choosing a clip only writes its
-// text into the tutorial's own practice field: nothing is copied or pasted.
+// Four short lessons, each passed by doing it once: open Quick Paste, move the
+// highlight, choose a clip, close without choosing. The practice Quick Paste
+// uses the real keyboard model (../picker/keyboard.ts) over made-up clips held
+// here, in memory; it is drawn where Quick Paste opens by a display-only window
+// (src-tauri/src/practice_strip.rs). Nothing is copied or pasted. There is no
+// way to fail: a slip only closes the practice, and the lesson waits.
 import {
   initialState,
   onForward,
@@ -13,21 +16,11 @@ import {
 } from "../picker/keyboard.ts";
 import type { PickerItem } from "../types/picker.ts";
 
-/** One screen of the tutorial. */
-export type TutorialStep = "intro" | "open" | "move" | "release" | "escape" | "permission" | "done";
+/** One lesson of the tutorial. */
+export type Lesson = "open" | "move" | "choose" | "close";
 
-/** Steps where the practice Quick Paste can be opened. */
-const PRACTICE_STEPS: ReadonlySet<TutorialStep> = new Set(["open", "move", "release", "escape"]);
-
-/** Whether `step` asks the user to press keys. */
-export function isPracticeStep(step: TutorialStep): boolean {
-  return PRACTICE_STEPS.has(step);
-}
-
-/** The steps, in order. The Accessibility step only shows when macOS still needs the permission. */
-export function tutorialSteps(needsPermission: boolean): TutorialStep[] {
-  return ["intro", "open", "move", "release", "escape", ...(needsPermission ? (["permission"] as const) : []), "done"];
-}
+/** The lessons, in order. */
+export const LESSONS: readonly Lesson[] = ["open", "move", "choose", "close"];
 
 /** Made-up clips for the practice. Never real history. */
 export const FAKE_CLIPS: readonly { text: string; code: boolean; age: number }[] = [
@@ -61,6 +54,8 @@ export interface PracticeHotkey {
   alt: boolean;
   meta: boolean;
   shift: boolean;
+  /** The main key as written in the shortcut, such as V. */
+  label: string;
 }
 
 /** The `KeyboardEvent.code` of a shortcut's main key: V is KeyV, 1 is Digit1. */
@@ -73,7 +68,7 @@ export function keyCode(token: string): string {
 /** Read a stored shortcut such as `Ctrl+Alt+V`. */
 export function parsePracticeHotkey(hotkey: string, mac: boolean): PracticeHotkey {
   const parts = hotkey.split("+").map((p) => p.trim()).filter((p) => p.length > 0);
-  const result: PracticeHotkey = { code: null, ctrl: false, alt: false, meta: false, shift: false };
+  const result: PracticeHotkey = { code: null, ctrl: false, alt: false, meta: false, shift: false, label: "" };
   for (const part of parts) {
     switch (part.toLowerCase()) {
       case "ctrl":
@@ -100,6 +95,7 @@ export function parsePracticeHotkey(hotkey: string, mac: boolean): PracticeHotke
         break;
       default:
         result.code = keyCode(part);
+        result.label = part.length === 1 ? part.toUpperCase() : part;
     }
   }
   return result;
@@ -113,6 +109,47 @@ export function matchesHotkey(input: KeyInput, hotkey: PracticeHotkey | null): b
   return hotkey.shift ? input.shiftKey : true;
 }
 
+/** One key drawn in the tutorial. */
+export interface KeyCap {
+  /** What lights it: `KeyboardEvent.key` for a modifier or Escape, `KeyboardEvent.code` for the main key. */
+  id: string;
+  label: string;
+  /** The macOS symbol shown above a modifier's name. */
+  glyph?: string;
+}
+
+const MAC_MODIFIERS: Record<"ctrl" | "alt" | "shift" | "meta", KeyCap> = {
+  ctrl: { id: "Control", label: "control", glyph: "\u2303" },
+  alt: { id: "Alt", label: "option", glyph: "\u2325" },
+  shift: { id: "Shift", label: "shift", glyph: "\u21e7" },
+  meta: { id: "Meta", label: "command", glyph: "\u2318" },
+};
+
+const PC_MODIFIERS: Record<"ctrl" | "alt" | "shift" | "meta", KeyCap> = {
+  ctrl: { id: "Control", label: "Ctrl" },
+  alt: { id: "Alt", label: "Alt" },
+  shift: { id: "Shift", label: "Shift" },
+  meta: { id: "Meta", label: "Super" },
+};
+
+/** The modifier keys of a shortcut, in the order a Mac or PC keyboard names them. */
+export function modifierCaps(hotkey: PracticeHotkey, mac: boolean): KeyCap[] {
+  const names = mac ? MAC_MODIFIERS : PC_MODIFIERS;
+  const order: ("ctrl" | "alt" | "shift" | "meta")[] = mac ? ["ctrl", "alt", "shift", "meta"] : ["ctrl", "meta", "alt", "shift"];
+  return order.filter((m) => hotkey[m]).map((m) => names[m]);
+}
+
+/** Every key of a shortcut: its modifiers, then the main key. */
+export function shortcutCaps(hotkey: PracticeHotkey, mac: boolean): KeyCap[] {
+  const main: KeyCap[] = hotkey.code ? [{ id: hotkey.code, label: hotkey.label }] : [];
+  return [...modifierCaps(hotkey, mac), ...main];
+}
+
+/** The Escape key. */
+export function escapeCap(mac: boolean): KeyCap {
+  return { id: "Escape", label: mac ? "esc" : "Esc" };
+}
+
 /** Where a shortcut press came from. */
 export type PressSource = "native" | "webview";
 
@@ -121,16 +158,14 @@ export const SAME_PRESS_MS = 100;
 
 /** Tutorial state. */
 export interface TutorialState {
-  steps: TutorialStep[];
-  index: number;
+  /** Index into [`LESSONS`]; `LESSONS.length` once all are done. */
+  lesson: number;
   /** The practice Quick Paste, or null while it is closed. */
   picker: KeyboardState | null;
-  /** What the practice text field shows. */
-  field: string;
-  /** Steps the user has completed. */
-  completed: TutorialStep[];
-  /** What happened last, for the step text. */
-  outcome: "chosen" | "cancelled" | null;
+  /** How many lessons have been passed, so each pass can be shown once. */
+  passes: number;
+  /** The lesson passed last, for the tick and the announcement. */
+  lastPassed: Lesson | null;
   lastPress: { source: PressSource; at: number } | null;
 }
 
@@ -149,9 +184,7 @@ export interface TutorialConfig {
 export type TutorialEvent =
   | { kind: "press"; source: PressSource; held: HeldState; at: number }
   | { kind: "key"; input: KeyInput; at: number }
-  | { kind: "next" }
-  | { kind: "back" }
-  | { kind: "restart" };
+  | { kind: "skip" };
 
 /** What the component must do after an event. */
 export type TutorialEffect = "none" | "close";
@@ -162,33 +195,22 @@ export interface TutorialResult {
 }
 
 /** The tutorial when it opens. */
-export function startTutorial(needsPermission: boolean): TutorialState {
-  return {
-    steps: tutorialSteps(needsPermission),
-    index: 0,
-    picker: null,
-    field: "",
-    completed: [],
-    outcome: null,
-    lastPress: null,
-  };
+export function startTutorial(): TutorialState {
+  return { lesson: 0, picker: null, passes: 0, lastPassed: null, lastPress: null };
 }
 
-/** The step on screen. */
-export function currentStep(state: TutorialState): TutorialStep {
-  return state.steps[state.index] ?? "done";
-}
-
-function complete(state: TutorialState, step: TutorialStep): TutorialStep[] {
-  return state.completed.includes(step) ? state.completed : [...state.completed, step];
-}
-
-function goTo(state: TutorialState, step: TutorialStep): TutorialState {
-  const index = state.steps.indexOf(step);
-  return index < 0 ? state : { ...state, index };
+/** The lesson on screen, or null once every lesson is done. */
+export function currentLesson(state: TutorialState): Lesson | null {
+  return LESSONS[state.lesson] ?? null;
 }
 
 const NONE = (state: TutorialState): TutorialResult => ({ state, effect: "none" });
+
+/** Pass `lesson` if it is the one on screen. */
+function pass(state: TutorialState, lesson: Lesson): TutorialState {
+  if (currentLesson(state) !== lesson) return state;
+  return { ...state, lesson: state.lesson + 1, passes: state.passes + 1, lastPassed: lesson };
+}
 
 function press(
   state: TutorialState,
@@ -199,21 +221,15 @@ function press(
 ): TutorialResult {
   const last = state.lastPress;
   if (last && last.source !== source && at - last.at < SAME_PRESS_MS) return NONE(state);
-  let next: TutorialState = { ...state, lastPress: { source, at } };
-  const step = currentStep(next);
-  if (step !== "intro" && !isPracticeStep(step)) return NONE(next);
+  const next: TutorialState = { ...state, lastPress: { source, at } };
+  if (currentLesson(next) === null) return NONE(next);
 
   if (next.picker === null) {
-    next = { ...next, picker: initialState(config.count, 0, held), outcome: null };
-    if (step === "intro" || step === "open") {
-      next = goTo({ ...next, completed: complete(next, "open") }, "move");
-    }
-    return NONE(next);
+    return NONE(pass({ ...next, picker: initialState(config.count, 0, held) }, "open"));
   }
   const moved = onForward(next.picker).state;
-  next = { ...next, picker: moved };
-  if (step === "move") next = goTo({ ...next, completed: complete(next, "move") }, "release");
-  return NONE(next);
+  const after = { ...next, picker: moved };
+  return NONE(moved.index !== next.picker.index ? pass(after, "move") : after);
 }
 
 function key(state: TutorialState, config: TutorialConfig, input: KeyInput, at: number): TutorialResult {
@@ -222,7 +238,9 @@ function key(state: TutorialState, config: TutorialConfig, input: KeyInput, at: 
       // The shortcut reached the page, so it is not live: practise with it anyway.
       return press(state, config, "webview", "held", at);
     }
-    if (input.type === "keydown" && input.key === "Escape" && !input.repeat) {
+    // Escape closes the tutorial, except in the lesson that asks for Escape,
+    // where an early press is not taken as wanting to leave.
+    if (input.type === "keydown" && input.key === "Escape" && !input.repeat && currentLesson(state) !== "close") {
       return { state, effect: "close" };
     }
     return NONE(state);
@@ -237,22 +255,13 @@ function key(state: TutorialState, config: TutorialConfig, input: KeyInput, at: 
   const picker = next.picker;
   if (picker === null) return NONE(next);
   const result = onKey(picker, input, config.forwardCode, config.shiftReverses);
-  const step = currentStep(next);
   next = { ...next, picker: result.state };
-  if (result.state.index !== picker.index && step === "move") {
-    next = goTo({ ...next, completed: complete(next, "move") }, "release");
-  }
+  if (result.state.index !== picker.index) next = pass(next, "move");
 
-  const action = result.action;
-  if (action.kind === "confirm") {
-    const chosen = FAKE_CLIPS[action.index]?.text ?? "";
-    next = { ...next, picker: null, field: chosen, outcome: "chosen" };
-    if (step === "open" || step === "move" || step === "release") {
-      next = goTo({ ...next, completed: complete(next, "release") }, "release");
-    }
-  } else if (action.kind === "cancel") {
-    next = { ...next, picker: null, outcome: "cancelled" };
-    if (step === "escape") next = { ...next, completed: complete(next, "escape") };
+  if (result.action.kind === "confirm") {
+    next = pass({ ...next, picker: null }, "choose");
+  } else if (result.action.kind === "cancel") {
+    next = pass({ ...next, picker: null }, "close");
   }
   return NONE(next);
 }
@@ -264,28 +273,13 @@ export function reduce(state: TutorialState, event: TutorialEvent, config: Tutor
       return press(state, config, event.source, event.held, event.at);
     case "key":
       return key(state, config, event.input, event.at);
-    case "next":
-      if (state.index >= state.steps.length - 1) return { state, effect: "close" };
-      return NONE({ ...state, index: state.index + 1, picker: null, outcome: null });
-    case "back":
-      return NONE({ ...state, index: Math.max(0, state.index - 1), picker: null, outcome: null });
-    case "restart":
-      return NONE(startTutorial(state.steps.includes("permission")));
+    case "skip":
+      if (currentLesson(state) === null) return { state, effect: "close" };
+      return NONE({ ...state, lesson: state.lesson + 1, picker: null, lastPassed: null });
   }
 }
 
-/** The practice area in a window of this size: room for the card's practice box. */
-export function practiceArea(innerWidth: number, innerHeight: number): { width: number; height: number } {
-  // A 600px card at most, 16px from the window edges, 24px padding inside,
-  // and about 240px of text, field and buttons around the practice box.
-  const cardWidth = Math.min(600, innerWidth - 32);
-  return {
-    width: Math.max(0, cardWidth - 48),
-    height: Math.max(152, innerHeight - 32 - 48 - 240),
-  };
-}
-
-/** The shortcut split for the step text: modifiers ("Control+Option") and the key ("V"). */
+/** The shortcut split for the lesson text: modifiers ("Control+Option") and the key ("V"). */
 export function hotkeyParts(formatted: string): { modifiers: string; key: string } {
   const parts = formatted.split("+").filter((p) => p.length > 0);
   const key = parts.pop() ?? "";

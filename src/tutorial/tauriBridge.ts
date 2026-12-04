@@ -4,10 +4,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { HeldState } from "../picker/keyboard";
+import type { PracticeStrip } from "../types/picker";
 import { isTutorialCommand, type TutorialBridge, type TutorialCommand } from "./bridge";
 
 /** Matches `practice::PRESS_EVENT`. */
 const PRESS_EVENT = "quickpaste-practice:press";
+/** Matches `practice_strip::STRIP_EVENT`. */
+const STRIP_EVENT = "quickpaste-practice:strip";
 
 export function tauriTutorialBridge(): TutorialBridge {
   return {
@@ -27,4 +30,9 @@ export function tauriTutorialBridge(): TutorialBridge {
 /** The panel's hide notice (`entrance::WILL_HIDE_EVENT`), to close the tutorial with it. */
 export function onPanelWillHide(handler: () => void): Promise<() => void> {
   return listen("window:will-hide", handler);
+}
+
+/** What the practice strip window draws, sent by the app as the tutorial goes. Listening only. */
+export function onPracticeStrip(handler: (strip: PracticeStrip) => void): Promise<() => void> {
+  return getCurrentWebviewWindow().listen<PracticeStrip>(STRIP_EVENT, (e) => handler(e.payload));
 }

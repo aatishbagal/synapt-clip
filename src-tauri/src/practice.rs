@@ -13,6 +13,8 @@
 //! - its window loses focus: presses fall through while it is unfocused
 //! - its window hides or closes: `end_for_window`
 //! - nothing renews it for [`PRACTICE_TIMEOUT`]: it expires on its own
+//!
+//! The practice strip (`practice_strip`) is hidden on every one of those exits.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -99,6 +101,11 @@ impl Practice {
     pub fn is_running(&self, now: Instant) -> bool {
         self.session.as_ref().is_some_and(|s| now < s.until)
     }
+
+    /// The window practice is running for, if it has not run out.
+    pub fn owner(&self, now: Instant) -> Option<String> {
+        self.session.as_ref().filter(|s| now < s.until).map(|s| s.owner.clone())
+    }
 }
 
 fn state() -> &'static Mutex<Practice> {
@@ -120,8 +127,9 @@ fn log_end(owner: &str, ended: Ended) {
     }
 }
 
-/// Start or renew practice for the window labelled `owner`.
-pub fn start(owner: &str) {
+/// Start or renew practice for the window labelled `owner`. The practice strip
+/// window is created then, so it is ready before the first press.
+pub fn start(app: &AppHandle, owner: &str) {
     let renewed = with_state(|p| {
         let running = p.is_running(Instant::now());
         p.start(owner, Instant::now());
@@ -129,18 +137,29 @@ pub fn start(owner: &str) {
     });
     if !renewed {
         tracing::debug!("practice: started for the {owner} window");
+        if let Err(e) = crate::practice_strip::ensure(app) {
+            tracing::warn!("practice: {e}");
+        }
     }
 }
 
-/// Stop practice for the window labelled `owner`.
-pub fn stop(owner: &str) {
+/// Stop practice for the window labelled `owner`, hiding the practice strip.
+pub fn stop(app: &AppHandle, owner: &str) {
     let ended = with_state(|p| p.stop(owner, Instant::now()));
+    if ended != Ended::NotRunning {
+        crate::practice_strip::hide(app);
+    }
     log_end(owner, ended);
 }
 
 /// End practice because the window labelled `owner` was hidden or closed.
-pub fn end_for_window(owner: &str) {
-    stop(owner);
+pub fn end_for_window(app: &AppHandle, owner: &str) {
+    stop(app, owner);
+}
+
+/// Whether practice is running for the window labelled `owner`.
+pub fn is_running_for(owner: &str) -> bool {
+    with_state(|p| p.owner(Instant::now()) == Some(owner.to_string()))
 }
 
 /// Where a press of the Quick Paste shortcut goes right now.
@@ -152,6 +171,7 @@ pub fn route(app: &AppHandle) -> Route {
     };
     let (route, ended) = with_state(|p| p.route(Instant::now(), focused));
     if ended == Some(Ended::TimedOut) {
+        crate::practice_strip::hide(app);
         log_end("practising", Ended::TimedOut);
     }
     route
@@ -245,6 +265,16 @@ mod tests {
         let mut p = Practice::default();
         p.start("main", start);
         assert_eq!(p.stop("main", start + PRACTICE_TIMEOUT), Ended::TimedOut);
+    }
+
+    #[test]
+    fn the_owner_is_known_only_while_practice_runs() {
+        let start = Instant::now();
+        let mut p = Practice::default();
+        assert_eq!(p.owner(start), None);
+        p.start("settings", start);
+        assert_eq!(p.owner(start), Some("settings".into()));
+        assert_eq!(p.owner(start + PRACTICE_TIMEOUT), None);
     }
 
     #[test]

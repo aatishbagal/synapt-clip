@@ -4,27 +4,29 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { KeyInput } from "../picker/keyboard.ts";
 import {
-  FAKE_CLIPS,
+  LESSONS,
   SAME_PRESS_MS,
-  currentStep,
+  currentLesson,
+  escapeCap,
   hotkeyParts,
   matchesHotkey,
+  modifierCaps,
   parsePracticeHotkey,
-  practiceArea,
   practiceItems,
   reduce,
+  shortcutCaps,
   startTutorial,
-  tutorialSteps,
   type TutorialConfig,
   type TutorialEvent,
   type TutorialState,
 } from "./practice.ts";
+import { lessonLine, passedAnnouncement, passedLabel } from "./lessonText.ts";
 import {
   TUTORIAL_COMMANDS,
   isTutorialCommand,
-  loadPracticeLayout,
   loadTutorialEnv,
   setPractice,
+  setStrip,
   type TutorialBridge,
   type TutorialCommand,
 } from "./bridge.ts";
@@ -66,83 +68,94 @@ const press = (held: "held" | "released" | "unknown" = "held"): TutorialEvent =>
 });
 const keyEvent = (input: KeyInput): TutorialEvent => ({ kind: "key", input, at: (clock += 500) });
 const RELEASE = keyEvent(key("keyup", "Alt"));
+const ESCAPE = keyEvent(key("keydown", "Escape"));
 
-test("steps: the Accessibility step only when it is needed", () => {
-  assert.deepEqual(tutorialSteps(false), ["intro", "open", "move", "release", "escape", "done"]);
-  assert.deepEqual(tutorialSteps(true), ["intro", "open", "move", "release", "escape", "permission", "done"]);
-});
-
-test("hold, press, press again and let go chooses a fake clip", () => {
-  let s = run(startTutorial(false), [{ kind: "next" }]);
-  assert.equal(currentStep(s), "open");
+test("four lessons: open, move, choose, close", () => {
+  assert.deepEqual(LESSONS, ["open", "move", "choose", "close"]);
+  let s = startTutorial();
+  assert.equal(currentLesson(s), "open");
   s = run(s, [press()]);
-  assert.equal(currentStep(s), "move");
+  assert.equal(currentLesson(s), "move");
   assert.equal(s.picker?.index, 0);
-  assert.ok(s.completed.includes("open"));
+  assert.equal(s.lastPassed, "open");
   s = run(s, [press()]);
-  assert.equal(currentStep(s), "release");
+  assert.equal(currentLesson(s), "choose");
   assert.equal(s.picker?.index, 1);
-  // Letting go of Option with Control already up confirms.
-  s = run(s, [keyEvent(key("keyup", "Alt"))]);
+  // Letting go of Option with Control already up chooses.
+  s = run(s, [RELEASE]);
   assert.equal(s.picker, null);
-  assert.equal(s.field, FAKE_CLIPS[1]?.text);
-  assert.ok(s.completed.includes("release"));
-  assert.equal(s.outcome, "chosen");
-});
-
-test("a press on the intro opens the practice at once", () => {
-  const s = run(startTutorial(false), [press()]);
-  assert.equal(currentStep(s), "move");
-  assert.notEqual(s.picker, null);
+  assert.equal(currentLesson(s), "close");
+  s = run(s, [press(), ESCAPE]);
+  assert.equal(s.picker, null);
+  assert.equal(currentLesson(s), null);
+  assert.equal(s.passes, 4);
+  assert.equal(s.lastPassed, "close");
 });
 
 test("arrows move too, and Shift with the key moves back", () => {
-  let s = run(startTutorial(false), [{ kind: "next" }, press()]);
-  s = run(s, [keyEvent(key("keydown", "ArrowRight"))]);
-  assert.equal(currentStep(s), "release");
+  let s = run(startTutorial(), [press(), keyEvent(key("keydown", "ArrowRight"))]);
+  assert.equal(currentLesson(s), "choose");
   assert.equal(s.picker?.index, 1);
   s = run(s, [keyEvent(key("keydown", "\u221a", { code: "KeyV", shiftKey: true, ctrlKey: true, altKey: true }))]);
   assert.equal(s.picker?.index, 0);
+  assert.equal(currentLesson(s), "choose", "moving again passes nothing more");
 });
 
-test("Escape cancels the practice first, then closes the tutorial", () => {
-  let s = run(startTutorial(false), [{ kind: "next" }, { kind: "next" }, { kind: "next" }, { kind: "next" }]);
-  assert.equal(currentStep(s), "escape");
-  s = run(s, [press(), keyEvent(key("keydown", "Escape"))]);
+test("a slip only closes the practice and the lesson waits", () => {
+  // Letting go during the move lesson chooses at once: not a pass, not a fail.
+  let s = run(startTutorial(), [press(), RELEASE]);
   assert.equal(s.picker, null);
-  assert.equal(s.field, "", "cancelling never fills the field");
-  assert.ok(s.completed.includes("escape"));
-  const closed = reduce(s, keyEvent(key("keydown", "Escape")), CONFIG);
-  assert.equal(closed.effect, "close");
+  assert.equal(currentLesson(s), "move");
+  assert.equal(s.passes, 1);
+  // Escape during the choose lesson closes the practice; the lesson stays.
+  s = run(s, [press(), press()]);
+  assert.equal(currentLesson(s), "choose");
+  s = run(s, [ESCAPE]);
+  assert.equal(s.picker, null);
+  assert.equal(currentLesson(s), "choose");
+});
+
+test("Escape with the practice closed leaves the tutorial, except in the close lesson", () => {
+  const first = reduce(startTutorial(), ESCAPE, CONFIG);
+  assert.equal(first.effect, "close");
+  const s = run(startTutorial(), [press(), press(), RELEASE]);
+  assert.equal(currentLesson(s), "close");
+  const early = reduce(s, ESCAPE, CONFIG);
+  assert.equal(early.effect, "none", "an early Escape in the close lesson is not leaving");
+  assert.equal(currentLesson(early.state), "close");
+  const done = run(s, [press(), ESCAPE]);
+  assert.equal(reduce(done, ESCAPE, CONFIG).effect, "close");
 });
 
 test("letting go early leaves a sticky practice that Enter chooses", () => {
-  let s = run(startTutorial(false), [{ kind: "next" }, press("released")]);
+  let s = run(startTutorial(), [press("released"), press()]);
+  assert.equal(currentLesson(s), "choose");
   s = run(s, [RELEASE]);
   assert.notEqual(s.picker, null, "already released: letting go does nothing");
   s = run(s, [keyEvent(key("keydown", "Enter"))]);
-  assert.equal(s.field, FAKE_CLIPS[0]?.text);
+  assert.equal(s.picker, null);
+  assert.equal(currentLesson(s), "close");
 });
 
 test("Wayland: an unknown key state is settled by the first key", () => {
-  let s = run(startTutorial(false), [{ kind: "next" }, press("unknown")]);
+  let s = run(startTutorial(), [press("unknown")]);
   s = run(s, [keyEvent(key("keydown", "ArrowDown", { ctrlKey: true, altKey: true }))]);
   assert.equal(s.picker?.held, "held");
+  assert.equal(currentLesson(s), "choose");
   s = run(s, [keyEvent(key("keyup", "Control"))]);
-  assert.equal(s.field, FAKE_CLIPS[1]?.text);
+  assert.equal(currentLesson(s), "close");
 });
 
 test("the shortcut reaching the page works when it is not registered", () => {
   const v = key("keydown", "\u221a", { code: "KeyV", ctrlKey: true, altKey: true });
-  let s = run(startTutorial(false), [{ kind: "next" }, keyEvent(v)]);
+  let s = run(startTutorial(), [keyEvent(v)]);
   assert.notEqual(s.picker, null);
   s = run(s, [keyEvent(v)]);
   assert.equal(s.picker?.index, 1);
 });
 
 test("one press seen natively and by the page counts once", () => {
-  let s = run(startTutorial(false), [{ kind: "next" }]);
-  s = run(s, [{ kind: "press", source: "native", held: "held", at: 5000 }]);
+  let s = run(startTutorial(), [{ kind: "press", source: "native", held: "held", at: 5000 }]);
   const v = key("keydown", "\u221a", { code: "KeyV", ctrlKey: true, altKey: true });
   s = run(s, [{ kind: "key", input: v, at: 5000 + SAME_PRESS_MS - 1 }]);
   assert.equal(s.picker?.index, 0, "the page's copy of the press is ignored");
@@ -150,61 +163,97 @@ test("one press seen natively and by the page counts once", () => {
   assert.equal(s.picker?.index, 1);
 });
 
-test("presses do nothing on the Accessibility and last steps", () => {
-  let s = startTutorial(true);
-  for (let i = 0; i < 5; i += 1) s = run(s, [{ kind: "next" }]);
-  assert.equal(currentStep(s), "permission");
-  s = run(s, [press()]);
-  assert.equal(s.picker, null);
-});
-
-test("Back, Start over and the last Next", () => {
-  // The press moved on to "move"; Back returns to "open".
-  let s = run(startTutorial(false), [{ kind: "next" }, press(), { kind: "back" }]);
-  assert.equal(currentStep(s), "open");
-  assert.equal(s.picker, null, "leaving a step closes the practice");
-  s = run(s, [press(), press(), RELEASE, { kind: "restart" }]);
-  assert.equal(currentStep(s), "intro");
-  assert.equal(s.field, "");
-  assert.deepEqual(s.completed, []);
-  for (let i = 0; i < 5; i += 1) s = run(s, [{ kind: "next" }]);
-  assert.equal(currentStep(s), "done");
-  assert.equal(reduce(s, { kind: "next" }, CONFIG).effect, "close");
-});
-
-test("every practice step can be skipped", () => {
-  let s = startTutorial(false);
+test("Skip moves to the next lesson and closes after the last", () => {
+  let s = run(startTutorial(), [press()]);
   const seen: string[] = [];
-  while (currentStep(s) !== "done") {
-    seen.push(currentStep(s));
-    s = run(s, [{ kind: "next" }]);
+  for (;;) {
+    const lesson = currentLesson(s);
+    if (lesson === null) break;
+    seen.push(lesson);
+    s = run(s, [{ kind: "skip" }]);
+    assert.equal(s.picker, null, "skipping closes the practice");
   }
-  assert.deepEqual(seen, ["intro", "open", "move", "release", "escape"]);
+  assert.deepEqual(seen, ["move", "choose", "close"]);
+  assert.equal(s.lastPassed, null, "a skipped lesson gets no tick");
+  assert.equal(reduce(s, { kind: "skip" }, CONFIG).effect, "close");
+});
+
+test("presses do nothing once every lesson is done", () => {
+  const s = run(startTutorial(), [{ kind: "skip" }, { kind: "skip" }, { kind: "skip" }, { kind: "skip" }]);
+  assert.equal(currentLesson(s), null);
+  assert.equal(run(s, [press()]).picker, null);
 });
 
 test("shortcut parsing and matching", () => {
-  assert.deepEqual(parsePracticeHotkey("Ctrl+Alt+V", false), { code: "KeyV", ctrl: true, alt: true, meta: false, shift: false });
-  assert.deepEqual(parsePracticeHotkey("Super+Shift+1", false), { code: "Digit1", ctrl: false, alt: false, meta: true, shift: true });
+  assert.deepEqual(parsePracticeHotkey("Ctrl+Alt+V", false), {
+    code: "KeyV", ctrl: true, alt: true, meta: false, shift: false, label: "V",
+  });
+  assert.deepEqual(parsePracticeHotkey("Super+Shift+1", false), {
+    code: "Digit1", ctrl: false, alt: false, meta: true, shift: true, label: "1",
+  });
+  assert.equal(parsePracticeHotkey("ctrl+alt+v", false).label, "V");
   assert.equal(parsePracticeHotkey("CommandOrControl+Space", true).meta, true);
   assert.equal(parsePracticeHotkey("CommandOrControl+Space", false).ctrl, true);
+  assert.equal(parsePracticeHotkey("Alt+Space", false).label, "Space");
   const v = key("keydown", "v", { code: "KeyV", ctrlKey: true, altKey: true });
   assert.ok(matchesHotkey(v, HOTKEY));
   assert.ok(!matchesHotkey({ ...v, altKey: false }, HOTKEY));
   assert.ok(!matchesHotkey({ ...v, type: "keyup" }, HOTKEY));
   assert.ok(!matchesHotkey(v, null));
+  assert.deepEqual(hotkeyParts("Control+Option+V"), { modifiers: "Control+Option", key: "V" });
+  assert.deepEqual(hotkeyParts("F9"), { modifiers: "", key: "F9" });
+});
+
+test("key caps name the keys the way each keyboard does", () => {
+  const all = parsePracticeHotkey("Super+Shift+Alt+Ctrl+V", false);
+  assert.deepEqual(
+    modifierCaps(all, true).map((c) => [c.id, c.label, c.glyph]),
+    [
+      ["Control", "control", "\u2303"],
+      ["Alt", "option", "\u2325"],
+      ["Shift", "shift", "\u21e7"],
+      ["Meta", "command", "\u2318"],
+    ],
+  );
+  assert.deepEqual(
+    modifierCaps(all, false).map((c) => [c.id, c.label, c.glyph]),
+    [
+      ["Control", "Ctrl", undefined],
+      ["Meta", "Super", undefined],
+      ["Alt", "Alt", undefined],
+      ["Shift", "Shift", undefined],
+    ],
+  );
+  assert.deepEqual(
+    shortcutCaps(HOTKEY, true).map((c) => c.id),
+    ["Control", "Alt", "KeyV"],
+    "the main key lights by its code",
+  );
+  assert.equal(shortcutCaps(HOTKEY, true)[2]?.label, "V");
+  assert.equal(escapeCap(true).label, "esc");
+  assert.equal(escapeCap(false).label, "Esc");
+  assert.equal(escapeCap(false).id, "Escape");
+});
+
+test("one short line per lesson", () => {
+  const w = { modifiers: "Control+Option", key: "V", sticky: false };
+  assert.equal(lessonLine("open", w), "Hold Control+Option and press V");
+  assert.equal(lessonLine("move", w), "Keep holding, press V again");
+  assert.equal(lessonLine("choose", w), "Let go of Control+Option");
+  assert.equal(lessonLine("close", w), "Open it again, then press Esc");
+  const sticky = { ...w, sticky: true };
+  assert.equal(lessonLine("move", sticky), "Press V or an arrow key");
+  assert.equal(lessonLine("choose", sticky), "Press Enter to choose");
+  const bare = { modifiers: "", key: "F9", sticky: false };
+  assert.equal(lessonLine("open", bare), "Press F9");
+  assert.equal(lessonLine("choose", bare), "Press Enter to choose");
+  assert.equal(passedAnnouncement("close"), "Closed without choosing.");
+  assert.equal(passedLabel("open"), "Opened");
 });
 
 test("fake clips follow the count from Settings", () => {
   for (const count of [3, 6, 9]) assert.equal(practiceItems(count).length, count);
   assert.ok(practiceItems(9).every((i) => !i.pinned && !i.received));
-});
-
-test("practice area fits the panel and the settings window", () => {
-  assert.deepEqual(practiceArea(680, 480), { width: 552, height: 160 });
-  assert.deepEqual(practiceArea(540, 620), { width: 460, height: 300 });
-  assert.equal(practiceArea(300, 200).height, 152);
-  assert.deepEqual(hotkeyParts("Control+Option+V"), { modifiers: "Control+Option", key: "V" });
-  assert.deepEqual(hotkeyParts("F9"), { modifiers: "", key: "F9" });
 });
 
 // Isolation: the whole flow runs against a bridge that records every call.
@@ -223,7 +272,7 @@ const FORBIDDEN = [
   "clear_history",
 ];
 
-function recordingBridge(calls: string[]): TutorialBridge {
+function recordingBridge(calls: { command: string; args?: Record<string, unknown> }[]): TutorialBridge {
   const answers: Record<TutorialCommand, unknown> = {
     get_paste_picker_settings: {
       hotkey: "Ctrl+Alt+V",
@@ -236,15 +285,13 @@ function recordingBridge(calls: string[]): TutorialBridge {
     },
     get_paste_picker_status: { registered: true, wayland: false, hotkey: "Ctrl+Alt+V", reason: null },
     get_paste_support: { can_paste: false, needs_permission: true, permission_granted: false, reason: "r" },
-    quick_paste_practice_layout: {
-      width: 560, height: 200, columns: 3, rows: 2, cell_width: 176, cell_height: 72, scroll_x: false, scroll_y: false,
-    },
     set_quick_paste_practice: undefined,
+    set_quick_paste_practice_strip: undefined,
     request_paste_permission: { can_paste: true, needs_permission: true, permission_granted: true, reason: null },
   };
   return {
-    call<T>(command: TutorialCommand): Promise<T> {
-      calls.push(command);
+    call<T>(command: TutorialCommand, args?: Record<string, unknown>): Promise<T> {
+      calls.push({ command, args });
       if (FORBIDDEN.includes(command)) throw new Error(`forbidden command ${command}`);
       return Promise.resolve(answers[command] as T);
     },
@@ -253,37 +300,45 @@ function recordingBridge(calls: string[]): TutorialBridge {
 }
 
 test("the tutorial never touches clips, the clipboard or history", async () => {
-  const calls: string[] = [];
+  const calls: { command: string; args?: Record<string, unknown> }[] = [];
   const bridge = recordingBridge(calls);
-  const env = await loadTutorialEnv(bridge);
-  await loadPracticeLayout(bridge, env.settings, practiceArea(680, 480));
+  await loadTutorialEnv(bridge);
   await setPractice(bridge, true);
-  let s = run(startTutorial(true), [
-    { kind: "next" },
-    press(),
-    press(),
-    RELEASE,
-    { kind: "next" },
-    press(),
-    keyEvent(key("keydown", "Escape")),
-    { kind: "next" },
-  ]);
-  assert.equal(currentStep(s), "permission");
+  let s = startTutorial();
+  const steps: TutorialEvent[] = [press(), press(), RELEASE, press(), ESCAPE];
+  for (const e of steps) {
+    s = run(s, [e]);
+    await setStrip(bridge, s.picker?.index ?? null, "dark");
+  }
+  assert.equal(currentLesson(s), null);
   await bridge.call("request_paste_permission");
-  s = run(s, [{ kind: "next" }, { kind: "restart" }]);
   await setPractice(bridge, false);
 
-  for (const c of calls) {
-    assert.ok(isTutorialCommand(c), `${c} is not a tutorial command`);
-    assert.ok(!FORBIDDEN.includes(c), `${c} is forbidden`);
+  for (const { command } of calls) {
+    assert.ok(isTutorialCommand(command), `${command} is not a tutorial command`);
+    assert.ok(!FORBIDDEN.includes(command), `${command} is forbidden`);
   }
   assert.ok(FORBIDDEN.every((c) => !(TUTORIAL_COMMANDS as readonly string[]).includes(c)));
-  assert.deepEqual(calls.filter((c) => c === "set_quick_paste_practice").length, 2);
+  assert.equal(calls.filter((c) => c.command === "set_quick_paste_practice").length, 2);
+  // The strip gets only an index and a theme: never clip text.
+  const strip = calls.filter((c) => c.command === "set_quick_paste_practice_strip");
+  assert.deepEqual(
+    strip.map((c) => c.args?.selected),
+    [0, 1, null, 0, null],
+  );
+  for (const c of strip) assert.deepEqual(Object.keys(c.args ?? {}).sort(), ["selected", "theme"]);
 });
 
 test("only the bridge file talks to the app", () => {
   const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
-  for (const file of ["./practice.ts", "./bridge.ts", "../components/QuickPasteTutorial.tsx", "../picker/ClipCells.tsx"]) {
+  for (const file of [
+    "./practice.ts",
+    "./bridge.ts",
+    "./lessonText.ts",
+    "./PracticeStripView.tsx",
+    "../components/QuickPasteTutorial.tsx",
+    "../picker/ClipCells.tsx",
+  ]) {
     const source = read(file);
     assert.ok(!source.includes("@tauri-apps/api"), `${file} imports Tauri`);
     assert.ok(!/\binvoke\s*[<(]/.test(source), `${file} calls invoke`);
@@ -291,19 +346,4 @@ test("only the bridge file talks to the app", () => {
   const bridge = read("./tauriBridge.ts");
   assert.ok(bridge.includes("if (!isTutorialCommand(command))"), "the Tauri bridge checks the list");
   assert.equal((bridge.match(/\binvoke\s*[<(]/g) ?? []).length, 1, "one invoke, behind the check");
-});
-
-test("the open step says Quick Paste is open only after it was opened", async () => {
-  const { stepText } = await import("./stepText.ts");
-  const base = {
-    modifiers: "Control+Option",
-    key: "V",
-    formatted: "Control+Option+V",
-    wayland: false,
-    willPaste: true,
-    outcome: null,
-    shiftReverses: true,
-  };
-  assert.equal(stepText("open", { ...base, completed: false }).done, undefined);
-  assert.equal(stepText("open", { ...base, completed: true }).done, "Quick Paste is open.");
 });

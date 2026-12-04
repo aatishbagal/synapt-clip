@@ -592,29 +592,34 @@ pub fn get_paste_support() -> crate::platform::paste::PasteSupport {
 /// runs and that window has focus, the Quick Paste shortcut is sent to the
 /// window as a practice press instead of opening Quick Paste. Memory only.
 #[tauri::command]
-pub fn set_quick_paste_practice(window: tauri::WebviewWindow, on: bool) {
+pub async fn set_quick_paste_practice(window: tauri::WebviewWindow, on: bool) {
+    let app = window.app_handle();
     if on {
-        crate::practice::start(window.label());
+        crate::practice::start(app, window.label());
     } else {
-        crate::practice::stop(window.label());
+        crate::practice::stop(app, window.label());
     }
 }
 
-/// The layout Quick Paste would use for `style` and `count` in an area of
-/// `max_width` by `max_height`, for the practice in the tutorial. Reads
-/// nothing and writes nothing.
+/// Show the practice Quick Paste strip with clip `selected` highlighted, where
+/// Quick Paste would open, or hide it when `selected` is None. Only for the
+/// window that is practising; it draws made-up clips and reads no history.
 #[tauri::command]
-pub fn quick_paste_practice_layout(
-    style: String,
-    count: usize,
-    max_width: f64,
-    max_height: f64,
-) -> crate::picker::window::PickerLayout {
-    use crate::picker::settings::{PickerStyle, ALLOWED_COUNTS};
-    let style = PickerStyle::parse(&style).unwrap_or_default();
-    let count = count.min(ALLOWED_COUNTS[ALLOWED_COUNTS.len() - 1]);
-    let area = synapt_core::placement::LogicalSize { width: max_width, height: max_height };
-    crate::picker::window::picker_layout(style, count, Some(area))
+pub async fn set_quick_paste_practice_strip(
+    window: tauri::WebviewWindow,
+    selected: Option<usize>,
+    theme: String,
+) -> Result<(), String> {
+    let app = window.app_handle();
+    match selected {
+        Some(index) if crate::practice::is_running_for(window.label()) => {
+            crate::practice_strip::show(app, index, &theme)
+        }
+        _ => {
+            crate::practice_strip::hide(app);
+            Ok(())
+        }
+    }
 }
 
 /// Show the system permission prompt that automatic paste needs. Only called
@@ -678,7 +683,7 @@ pub async fn hide_window(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub async fn close_settings(app: AppHandle) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("settings") {
-        crate::practice::end_for_window("settings");
+        crate::practice::end_for_window(&app, "settings");
         window.hide().map_err(|e| e.to_string())?;
     }
     Ok(())

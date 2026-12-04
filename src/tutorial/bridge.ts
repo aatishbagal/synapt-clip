@@ -2,15 +2,15 @@
 // the flow can run against a fake in tests (src/tutorial/practice.test.ts).
 // None of these read or write clips, the clipboard or history, and none paste.
 import type { HeldState } from "../picker/keyboard.ts";
-import type { PasteSupport, PickerLayout, PickerSettings, PickerStatus } from "../types/picker.ts";
+import type { PasteSupport, PickerSettings, PickerStatus } from "../types/picker.ts";
 
 /** The only commands the tutorial can call. */
 export const TUTORIAL_COMMANDS = [
   "get_paste_picker_settings",
   "get_paste_picker_status",
   "get_paste_support",
-  "quick_paste_practice_layout",
   "set_quick_paste_practice",
+  "set_quick_paste_practice_strip",
   "request_paste_permission",
 ] as const;
 
@@ -46,23 +46,17 @@ export async function loadTutorialEnv(bridge: TutorialBridge): Promise<TutorialE
   return { settings, status, support };
 }
 
-/** The layout Quick Paste uses for these settings in an area of this size. */
-export function loadPracticeLayout(
-  bridge: TutorialBridge,
-  settings: Pick<PickerSettings, "style" | "count">,
-  area: { width: number; height: number },
-): Promise<PickerLayout> {
-  return bridge.call<PickerLayout>("quick_paste_practice_layout", {
-    style: settings.style,
-    count: settings.count,
-    maxWidth: area.width,
-    maxHeight: area.height,
-  });
-}
-
 /** Start or renew practice for this window. */
 export function setPractice(bridge: TutorialBridge, on: boolean): Promise<void> {
   return bridge.call<void>("set_quick_paste_practice", { on });
+}
+
+/**
+ * Show the practice Quick Paste where Quick Paste opens, with clip `selected`
+ * highlighted, or hide it with null. `theme` is this page's: light or dark.
+ */
+export function setStrip(bridge: TutorialBridge, selected: number | null, theme: string): Promise<void> {
+  return bridge.call<void>("set_quick_paste_practice_strip", { selected, theme });
 }
 
 /** How often practice is renewed while the tutorial is open (the app's timeout is 3 minutes). */

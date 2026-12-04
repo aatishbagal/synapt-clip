@@ -1,8 +1,9 @@
 {
   "identifier": "settings",
-  "description": "Settings window: listening for app events only (theme changes, Quick Paste tutorial presses)",
+  "description": "Settings window and the Quick Paste practice strip: app events only (theme changes, tutorial presses, practice strip updates)",
   "windows": [
-    "settings"
+    "settings",
+    "quickpaste-practice"
   ],
   "permissions": [
     "core:event:default"

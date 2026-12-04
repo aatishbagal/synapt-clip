@@ -10,6 +10,7 @@ mod hotkey;
 mod picker;
 mod platform;
 mod practice;
+mod practice_strip;
 mod search;
 mod share;
 mod storage;
@@ -335,10 +336,11 @@ pub fn run() {
 
             if let Some(settings_window) = app.get_webview_window("settings") {
                 let s = settings_window.clone();
+                let practice_app = app.handle().clone();
                 settings_window.on_window_event(move |event| {
                     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                         api.prevent_close();
-                        practice::end_for_window("settings");
+                        practice::end_for_window(&practice_app, "settings");
                         let _ = s.hide();
                     }
                 });
@@ -502,7 +504,7 @@ pub fn run() {
             commands::get_paste_support,
             commands::request_paste_permission,
             commands::set_quick_paste_practice,
-            commands::quick_paste_practice_layout,
+            commands::set_quick_paste_practice_strip,
             clipboard::gch::get_gch_status,
             platform::detect::get_backend_status,
             commands::open_settings,

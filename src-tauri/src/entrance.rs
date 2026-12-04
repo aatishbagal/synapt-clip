@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use crate::platform::paste::FocusTarget;
 
-use tauri::{Emitter, WebviewWindow};
+use tauri::{Emitter, Manager, WebviewWindow};
 
 /// Event the webview answers by resetting to its entrance start state.
 const WILL_HIDE_EVENT: &str = "window:will-hide";
@@ -53,7 +53,7 @@ pub async fn hide_and_wait(window: &WebviewWindow) {
 /// Reset the webview to its entrance start state, then hide the window.
 pub fn hide(window: &WebviewWindow) {
     // A tutorial in the panel ends with it, so the shortcut opens Quick Paste.
-    crate::practice::end_for_window(window.label());
+    crate::practice::end_for_window(window.app_handle(), window.label());
     let generation = SHOW_GENERATION.load(Ordering::SeqCst);
     if let Err(e) = window.emit(WILL_HIDE_EVENT, ()) {
         tracing::warn!("could not emit {WILL_HIDE_EVENT}: {e}");

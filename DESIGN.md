@@ -531,13 +531,15 @@ Three designs read the same snapshot and the keyboard model in `src/picker/keybo
 
 ### Quick Paste Tutorial
 
-- `QuickPasteTutorial`, a modal built like What's New: `--backdrop`, a 600px `--surface` card (narrower windows: 16px from the edges, scrolls if short), 1px `--border`, 8px radius, 24px padding, the fade and spring presets (fade only under reduced motion), focus trapped while open and returned on close
+- `QuickPasteTutorial`, a modal built like What's New: `--backdrop`, a 440px `--surface` card (narrower windows: 16px from the edges, scrolls if short), 1px `--border`, 8px radius, 24px padding, the fade and spring presets (fade only under reduced motion), focus on the card while open (Tab stays inside) and returned on close
 - Opens over the window that asked for it: the panel (What's New), the Settings window (Show tutorial) or onboarding. Never over another modal or the crash popup
 - Ways in: an optional "Try Quick Paste" onboarding step before the last one (Try it, Skip; new users only, skipping saves nothing), "See how it works" (`.btn-secondary`, left of Got it) on a What's New card whose whatsnew.json entry has `"action": "quickpaste_tutorial"`, and "Show tutorial" (`.btn-secondary`) in the Quick Paste section of Settings
 - Order: crash report, What's New, tutorial, guide. From What's New the tutorial waits for the card's exit animation; the receive popup and the update notice wait while it is open; hiding the window closes it
-- Steps: intro with the animated graphic (aria-hidden) and the user's shortcut, open, move, choose, Escape, the macOS Accessibility step only when it is not granted, done. Progress is quiet text ("Step 2 of 6"), never dots or pills. Back, Start over, and "Skip this step" on every practice step
-- The practice box is drawn with the real `ClipCells` (`src/picker/ClipCells.tsx`) and `keyboard.ts`, in the user's style and count, with made-up clips; Rust sizes it (`quick_paste_practice_layout`) for the space in the card. The chosen clip lands in a read-only practice text field (`--bg` fill, 1px `--border`, 6px radius)
-- Escape cancels an open practice first, then closes the tutorial
+- Four lessons, each passed by doing it once: open, move, choose, close without choosing. No intro, no failing: a slip closes the practice and the lesson waits. Progress is quiet text ("2 of 4"), never dots or pills; Skip (`.btn-ghost`) moves on
+- The card shows the user's shortcut as key caps (56px high, 8px radius, monospace; macOS names and symbols such as control and option, PC names such as Ctrl and Alt) with one short line under them. A held key takes the pressed style: `--accent` border on `--surface-hover`, 1px down (no movement under reduced motion). The close lesson adds "then" and an Esc cap
+- A passed lesson shows a 56px `--success` check with a one-word label, then the next lesson's keys. The last shows the check, "You're set", the shortcut, the macOS Accessibility line only when it is not granted, and Done; it closes by itself after a few seconds unless it is asking for permission
+- The practice Quick Paste opens where Quick Paste does, at its real size, design, count and position: a separate display-only window (`quickpaste-practice`, `practice_strip.rs`) that never takes focus, lets clicks through and draws made-up clips with the real `ClipCells` and a footer line "Practice with made-up clips. Nothing is pasted." The tutorial sends it only the highlighted index and theme; it hides whenever practice ends
+- Escape cancels an open practice first, then closes the tutorial (except during the close lesson, where it waits)
 - While open and focused, the real Quick Paste shortcut is redirected to it (`practice.rs`); nothing is unregistered, and the redirect ends with the tutorial, its window hiding or losing focus, or a 3 minute timeout renewed every minute
 - It only calls the commands in `src/tutorial/bridge.ts`, none of which touch clips, the clipboard or history
 

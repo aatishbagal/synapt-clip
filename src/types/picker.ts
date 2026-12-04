@@ -105,3 +105,16 @@ export interface PlacementSupport {
   supported: boolean;
   reason: string | null;
 }
+
+/** What the practice Quick Paste strip draws. Mirrors `practice_strip::PracticeStrip`. */
+export interface PracticeStrip {
+  /** Increases each time the strip opens. */
+  generation: number;
+  style: PickerStyle;
+  /** Number of made-up clips, the count from Settings. */
+  count: number;
+  layout: PickerLayout;
+  /** The highlighted clip. */
+  selected: number;
+  theme: "light" | "dark";
+}
