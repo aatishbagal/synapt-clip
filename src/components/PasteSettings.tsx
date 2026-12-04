@@ -41,6 +41,9 @@ interface PasteSettingsProps {
  */
 export function PasteSettings({ isMac }: PasteSettingsProps) {
   const [tutorialOpen, setTutorialOpen] = useState(false);
+  // WebKit does not focus a button on click, so the tutorial cannot always
+  // hand focus back by itself: send it to Show tutorial when it closes.
+  const tutorialButton = useRef<HTMLButtonElement>(null);
   const [picker, setPicker] = useState<PickerSettings | null>(null);
   const [screen, setScreen] = useState<"cursor" | "primary">("cursor");
   const [enterAction, setEnterAction] = useState<EnterAction>("copy");
@@ -142,7 +145,12 @@ export function PasteSettings({ isMac }: PasteSettingsProps) {
 
         <div className="flex items-center justify-between gap-3">
           <RowLabel label="Tutorial" sublabel="Try Quick Paste with made-up clips. Nothing is copied or pasted." />
-          <button type="button" className="btn btn-secondary shrink-0" onClick={() => setTutorialOpen(true)}>
+          <button
+            ref={tutorialButton}
+            type="button"
+            className="btn btn-secondary shrink-0"
+            onClick={() => setTutorialOpen(true)}
+          >
             Show tutorial
           </button>
         </div>
@@ -213,7 +221,15 @@ export function PasteSettings({ isMac }: PasteSettingsProps) {
       </Section>
 
       <AnimatePresence>
-        {tutorialOpen && <QuickPasteTutorial key="quickpaste-tutorial" onClose={() => setTutorialOpen(false)} />}
+        {tutorialOpen && (
+          <QuickPasteTutorial
+            key="quickpaste-tutorial"
+            onClose={() => {
+              setTutorialOpen(false);
+              tutorialButton.current?.focus();
+            }}
+          />
+        )}
       </AnimatePresence>
     </>
   );

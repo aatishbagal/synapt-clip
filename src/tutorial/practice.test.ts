@@ -292,3 +292,18 @@ test("only the bridge file talks to the app", () => {
   assert.ok(bridge.includes("if (!isTutorialCommand(command))"), "the Tauri bridge checks the list");
   assert.equal((bridge.match(/\binvoke\s*[<(]/g) ?? []).length, 1, "one invoke, behind the check");
 });
+
+test("the open step says Quick Paste is open only after it was opened", async () => {
+  const { stepText } = await import("./stepText.ts");
+  const base = {
+    modifiers: "Control+Option",
+    key: "V",
+    formatted: "Control+Option+V",
+    wayland: false,
+    willPaste: true,
+    outcome: null,
+    shiftReverses: true,
+  };
+  assert.equal(stepText("open", { ...base, completed: false }).done, undefined);
+  assert.equal(stepText("open", { ...base, completed: true }).done, "Quick Paste is open.");
+});
