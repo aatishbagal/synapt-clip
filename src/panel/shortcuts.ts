@@ -82,18 +82,18 @@ export function shortcutGroups(input: GuideInput): ShortcutGroup[] {
   const pickerVerb = pickerPastes ? "Paste" : "Copy";
 
   const picker: Shortcut[] = [
-    { description: "Open the paste picker", keys: pickerHotkey ? formatGuideHotkey(pickerHotkey, mac) : "Not set" },
+    { description: "Open Quick Paste", keys: pickerHotkey ? formatGuideHotkey(pickerHotkey, mac) : "Not set" },
   ];
   if (key) {
-    picker.push({ description: "Next clip in the picker, while holding the other keys", keys: key });
+    picker.push({ description: "Next clip in Quick Paste, while holding the other keys", keys: key });
     if (shiftReverses) {
-      picker.push({ description: "Previous clip in the picker", keys: `Shift+${key}` });
+      picker.push({ description: "Previous clip in Quick Paste", keys: `Shift+${key}` });
     }
   }
   picker.push(
-    { description: "Move in the picker", keys: "Arrows / Tab" },
+    { description: "Move in Quick Paste", keys: "Arrows / Tab" },
     { description: `${pickerVerb} the highlighted clip`, keys: "Release the keys / Enter" },
-    { description: "Close the picker", keys: "Escape" },
+    { description: "Close Quick Paste", keys: "Escape" },
   );
 
   return [

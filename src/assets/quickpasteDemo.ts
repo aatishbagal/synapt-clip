@@ -9,11 +9,11 @@ export const QUICK_PASTE_ALT =
 
 /** Longer description of the animated illustration. */
 export const QUICK_PASTE_DESCRIPTION =
-  "An app window with an empty text field is in front. The Quick Paste picker opens at the bottom centre of the screen with five recent clips in a row, the newest first and highlighted. Pressing the shortcut again moves the highlight one clip to the right, three times. Letting go of the shortcut closes the picker, and the highlighted clip's text appears in the text field. The picture then holds before it starts again.";
+  "An app window with an empty text field is in front. Quick Paste opens at the bottom centre of the screen with five recent clips in a row, the newest first and highlighted. Pressing the shortcut again moves the highlight one clip to the right, three times. Letting go of the shortcut closes Quick Paste, and the highlighted clip's text appears in the text field. The picture then holds before it starts again.";
 
 /** Alt text for the still frame (quickpaste-demo-static.svg). */
 export const QUICK_PASTE_STATIC_ALT =
-  "Quick Paste: the picker open over an app, with a row of recent clips and the fourth one highlighted.";
+  "Quick Paste open over an app, with a row of recent clips and the fourth one highlighted.";
 
 /** What decides the wrapper's classes. */
 export interface DemoClassInput {

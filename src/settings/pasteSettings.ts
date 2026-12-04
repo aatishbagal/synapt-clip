@@ -101,7 +101,7 @@ export function pasteSupportView(support: PasteSupport, wayland: boolean): Paste
 export function enterPasteCaption(view: PasteSupportView): string | null {
   switch (view.kind) {
     case "needs_permission":
-      return "Paste needs Accessibility permission, which you can turn on under Paste picker. Until then Enter copies the clip.";
+      return "Paste needs Accessibility permission, which you can turn on under Quick Paste. Until then Enter copies the clip.";
     case "limited":
       return `${view.text.replace(/\.$/, "")}. Enter copies the clip instead.`;
     default:

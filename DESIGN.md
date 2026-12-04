@@ -490,9 +490,11 @@ layer only: What's New, the guide, a confirmation, a menu, a pane, the receive p
 the search text, then the panel. The receive popup leaves Enter and Escape to any layer
 above it. Every single-clip delete asks first with `InlineConfirm` under its row; Undo stays.
 
-### Paste Picker
+### Quick Paste
 
-Its own small window (`src/picker/PickerView.tsx`), opened by the paste picker shortcut.
+Called "Quick Paste" in every user-facing string; the code keeps the `picker`
+names (`paste_picker_*` keys, `picker::` module, `paste-picker` window label).
+Its own small window (`src/picker/PickerView.tsx`), opened by the Quick Paste shortcut.
 Three designs read the same snapshot and the keyboard model in `src/picker/keyboard.ts`;
 `paste_picker_style` is read when the picker opens.
 
@@ -513,7 +515,7 @@ Three designs read the same snapshot and the keyboard model in `src/picker/keybo
 
 ### Settings rows
 
-- New sections go in their own component (`PasteSettings.tsx` holds Panel and Paste picker) and use `Section`, `Row`, `RowLabel` and `ToggleRow` from `SettingsLayout.tsx`
+- New sections go in their own component (`PasteSettings.tsx` holds Panel and Quick Paste) and use `Section`, `Row`, `RowLabel` and `ToggleRow` from `SettingsLayout.tsx`
 - A row with a sublabel: 12px label in `--text`, 11px sublabel in `--muted` under it; the control on the right
 - Every control saves on change; a failed save puts the stored value back and shows one `error-text` line under the row
 - `Select` takes a `label` for its accessible name ("Design: Horizontal"); ArrowUp and ArrowDown open it and move through the options, Enter chooses, Escape closes and returns focus

@@ -363,7 +363,7 @@ pub async fn set_setting(
             return Err("Change this shortcut through desktop shortcut settings".into());
         }
         if crate::hotkey::shortcuts_equal(&value, &crate::picker::settings::cached().hotkey) {
-            return Err("This shortcut already opens the paste picker".into());
+            return Err("This shortcut already opens Quick Paste".into());
         }
         crate::hotkey::register_hotkey(&app, &value).await?;
     }

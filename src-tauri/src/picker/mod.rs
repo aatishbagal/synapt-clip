@@ -405,7 +405,7 @@ fn begin_choice(
 ) -> Result<(SnapshotEntry, Option<crate::platform::paste::FocusTarget>), String> {
     with_session(|s| {
         if s.phase != Phase::Open && s.phase != Phase::Opening {
-            return Err("The paste picker is not open".to_string());
+            return Err("Quick Paste is not open".to_string());
         }
         let entry = resolve(&s.entries, index)
             .cloned()

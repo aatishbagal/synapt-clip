@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="960" height="560" role="img" class="qp-root">
-<title>Quick Paste: the picker open over an app, with a row of recent clips and the fourth one highlighted.</title>
-<desc>An app window with an empty text field is in front. The Quick Paste picker is open at the bottom centre of the screen with five recent clips in a row, and the fourth clip is highlighted, ready to be pasted into the field.</desc>
+<title>Quick Paste open over an app, with a row of recent clips and the fourth one highlighted.</title>
+<desc>An app window with an empty text field is in front. Quick Paste is open at the bottom centre of the screen with five recent clips in a row, and the fourth clip is highlighted, ready to be pasted into the field.</desc>
 <style>
 /* Colours. Shapes use the app's token names (--bg, --surface, ...). Inside the
    app those are inherited from the page, so the app theme wins. On their own
@@ -52,7 +52,7 @@
 <rect class="qp-ln" x=".5" y=".5" width="719" height="443" rx="8"/>
 </g>
 
-<!-- Picker, horizontal design with the default five clips, drawn in the
+<!-- Picker, horizontal design with five clips, drawn in the
      picker's own pixels and scaled to 0.9: a 928x136 window (five 176x88
      cards, 8px gap and padding, 32px footer), placed at the bottom centre. -->
 <g transform="translate(62.4 414) scale(.9)">

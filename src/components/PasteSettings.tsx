@@ -104,7 +104,7 @@ export function PasteSettings({ isMac }: PasteSettingsProps) {
             sublabel={
               placementBlocked
                 ? placement?.reason ?? "Your system decides where SynaptClip opens."
-                : "Which screen the panel, the settings window and the paste picker appear on."
+                : "Which screen the panel, the settings window and Quick Paste appear on."
             }
           />
           <Select
@@ -134,12 +134,12 @@ export function PasteSettings({ isMac }: PasteSettingsProps) {
         <RowError text={errors.panel_enter_action} />
       </Section>
 
-      <Section title="Paste picker">
+      <Section title="Quick Paste">
         <PickerHotkeyRow isMac={isMac} status={status} onChanged={refreshStatus} />
 
         {picker === null ? (
           <p className="text-xs" style={{ color: "var(--muted)" }}>
-            Loading the paste picker settings...
+            Loading the Quick Paste settings...
           </p>
         ) : (
           <>
@@ -365,7 +365,7 @@ function PickerHotkeyRow({ isMac, status, onChanged }: PickerHotkeyRowProps) {
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-center justify-between gap-3">
-        <RowLabel label="Shortcut" sublabel="Opens the paste picker. Press it again to move to the next clip." />
+        <RowLabel label="Shortcut" sublabel="Opens Quick Paste. Press it again to move to the next clip." />
         <input
           type="text"
           readOnly
@@ -376,7 +376,7 @@ function PickerHotkeyRow({ isMac, status, onChanged }: PickerHotkeyRowProps) {
             if (recording) stop();
           }}
           onKeyDown={onKeyDown}
-          aria-label="Paste picker shortcut. Focus and press a key combination to change it. Escape cancels."
+          aria-label="Quick Paste shortcut. Focus and press a key combination to change it. Escape cancels."
           className="input shrink-0"
           style={{ borderColor: recording ? "var(--accent)" : undefined, width: 200 }}
         />

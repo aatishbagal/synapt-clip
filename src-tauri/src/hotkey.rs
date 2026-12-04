@@ -41,6 +41,14 @@ impl HotkeySlot {
         }
     }
 
+    /// How the slot is named in messages a user reads.
+    fn display_name(self) -> &'static str {
+        match self {
+            HotkeySlot::Panel => "the SynaptClip panel",
+            HotkeySlot::Picker => "Quick Paste",
+        }
+    }
+
     fn label(self) -> &'static str {
         match self {
             HotkeySlot::Panel => "panel",
@@ -226,7 +234,7 @@ async fn register_slot(app: &AppHandle, slot: HotkeySlot, hotkey: &str) -> Resul
         let handle = app.clone();
         let description = match slot {
             HotkeySlot::Panel => "Open SynaptClip",
-            HotkeySlot::Picker => "Open the SynaptClip paste picker",
+            HotkeySlot::Picker => "Open SynaptClip Quick Paste",
         };
         let result = portal(slot)
             .register(&app.config().identifier, description, hotkey, move |event| {
@@ -305,7 +313,7 @@ fn register_native(app: &AppHandle, slot: HotkeySlot, hotkey: &str) -> Result<()
     for other in HotkeySlot::ALL.into_iter().filter(|o| *o != slot) {
         let taken = slot_state(other).registered.as_deref().and_then(parse_shortcut);
         if taken == Some(shortcut) {
-            return Err(format!("This shortcut is already used by the {}", other.label()));
+            return Err(format!("This shortcut is already used by {}", other.display_name()));
         }
     }
     let manager = app.global_shortcut();

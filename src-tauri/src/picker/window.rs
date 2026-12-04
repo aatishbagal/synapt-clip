@@ -118,7 +118,7 @@ pub fn ensure(app: &AppHandle) -> Result<WebviewWindow, String> {
     let layout = picker_layout(PickerStyle::default(), super::settings::DEFAULT_COUNT, None);
     let (width, height) = (layout.width, layout.height);
     let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html#picker".into()))
-        .title("SynaptClip Paste Picker")
+        .title("SynaptClip Quick Paste")
         .inner_size(width, height)
         .resizable(false)
         .decorations(false)

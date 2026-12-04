@@ -42,16 +42,16 @@ test("Enter follows the setting", () => {
 
 test("hotkeys come from settings", () => {
   assert.equal(keysFor(BASE, "Show the panel from anywhere"), "Command+Shift+V");
-  assert.equal(keysFor(BASE, "Open the paste picker"), "Control+Option+V");
+  assert.equal(keysFor(BASE, "Open Quick Paste"), "Control+Option+V");
   assert.equal(keysFor({ ...BASE, panelHotkey: null }, "Show the panel from anywhere"), "Not set");
   assert.equal(keysFor({ ...BASE, mac: false }, "Save as a new clip and copy it"), "Ctrl+Enter");
 });
 
 test("picker cycling is written from its shortcut", () => {
-  assert.equal(keysFor(BASE, "Next clip in the picker, while holding the other keys"), "V");
-  assert.equal(keysFor(BASE, "Previous clip in the picker"), "Shift+V");
+  assert.equal(keysFor(BASE, "Next clip in Quick Paste, while holding the other keys"), "V");
+  assert.equal(keysFor(BASE, "Previous clip in Quick Paste"), "Shift+V");
   // A shortcut that uses Shift cannot also use it to go back.
-  assert.equal(keysFor({ ...BASE, pickerHotkey: "Ctrl+Shift+V" }, "Previous clip in the picker"), undefined);
+  assert.equal(keysFor({ ...BASE, pickerHotkey: "Ctrl+Shift+V" }, "Previous clip in Quick Paste"), undefined);
   assert.equal(keysFor({ ...BASE, pickerPastes: false }, "Copy the highlighted clip"), "Release the keys / Enter");
 });
 

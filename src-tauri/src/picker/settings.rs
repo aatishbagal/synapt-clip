@@ -203,7 +203,7 @@ pub fn is_picker_key(key: &str) -> bool {
 pub fn validate_generic(key: &str, value: &str) -> Result<(), String> {
     let ok = match key {
         HOTKEY_KEY => {
-            return Err("Change the paste picker shortcut with set_paste_picker_hotkey".into())
+            return Err("Change the Quick Paste shortcut in Settings".into())
         }
         POSITION_KEY => PickerPosition::parse(value).is_some(),
         COUNT_KEY => parse_count(value).is_some(),
