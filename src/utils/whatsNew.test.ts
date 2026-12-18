@@ -20,5 +20,8 @@ test("a sample entry with the action shows the button; the bundled file still re
     versions: { version: string; action?: string }[];
   };
   assert.ok(bundled.versions.length > 0);
-  for (const v of bundled.versions) assert.equal(whatsNewActionLabel(v.action), null, v.version);
+  // Only 0.7.0, which introduced Quick Paste, offers the tutorial.
+  for (const v of bundled.versions) {
+    assert.equal(whatsNewActionLabel(v.action), v.version === "0.7.0" ? "See how it works" : null, v.version);
+  }
 });

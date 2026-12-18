@@ -543,6 +543,11 @@ Three designs read the same snapshot and the keyboard model in `src/picker/keybo
 - While open and focused, the real Quick Paste shortcut is redirected to it (`practice.rs`); nothing is unregistered, and the redirect ends with the tutorial, its window hiding or losing focus, or a 3 minute timeout renewed every minute
 - It only calls the commands in `src/tutorial/bridge.ts`, none of which touch clips, the clipboard or history
 
+### Test Build Badge
+
+- `TestBuildBadge`, at the right of the top bar: "Test build 0.7.0-beta.1 (774098a, uncommitted)", 11px `--danger` text in a 1px dotted `--danger` outline, 4px radius, truncated when space is short
+- The one exception to the no-badges rule. It appears only when `build-label.txt` has a label, so a stable release never shows it. Do not reuse the style
+
 ### Receive Popup
 
 - Fixed 16px from the left, right, and bottom edges of the panel, `z-index: 500`

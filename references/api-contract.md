@@ -33,6 +33,8 @@ The port `57321` is fixed. If it is in use, Synapt should log an error and disab
 
 No authentication is required. The API is loopback-only and accessible only to processes on the same machine. If the user is running Synapt, they are authorized to call the API.
 
+From 0.7.0, every route refuses with `403` and `"error": "forbidden"` any request that carries an `Origin` header, or whose `Host` header is not `127.0.0.1:57321` or `localhost:57321`. This is the same rule as SynaptClip's port (see "Local API security" below) and keeps web pages, including DNS rebinding pages, out. SynaptClip's HTTP client is unaffected.
+
 ---
 
 ## Versioning
@@ -339,7 +341,7 @@ Synapt accepts any `2xx` as success.
 
 Fetch a trusted peer's recent clips over Synapt's encrypted peer session. SynaptClip calls this to show another device's clipboard. The peer answers only if its user turned on "share with all devices" or granted this device access. Access is off by default and is removed when either device revokes the pairing.
 
-The request goes through the same loopback-only middleware as every other endpoint on port 57321.
+The request goes through the same loopback, `Host` and `Origin` checks as every other endpoint on port 57321.
 
 #### Request
 

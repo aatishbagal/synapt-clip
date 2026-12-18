@@ -4,7 +4,7 @@
 
 ## Overview
 
-SynaptClip is a clipboard manager for Linux (X11 and Wayland) and Windows, built with Rust and Tauri. It captures clipboard history, provides fast DSA-powered search, and optionally integrates with Synapt for cross-device clipboard sharing over LAN.
+SynaptClip is a clipboard manager for Linux (X11 and Wayland), Windows and macOS, built with Rust and Tauri. It captures clipboard history, provides fast DSA-powered search, and optionally integrates with Synapt for cross-device clipboard sharing over LAN.
 
 This roadmap covers all versions from initial scaffold to v1.0, which is the first publicly installable release with full Synapt compatibility.
 
@@ -18,7 +18,7 @@ This roadmap covers all versions from initial scaffold to v1.0, which is the fir
 | Linux (Fedora) | Wayland, wlroots (Sway, Hyprland) | wl-paste --watch subprocess | v0.3 |
 | Linux (Fedora) | Wayland, GNOME (Mutter) | GCH extension file watcher via inotify | v0.3 |
 | Windows 10/11 | Win32 | arboard (direct) | v0.4 |
-| macOS | — | — | Not planned |
+| macOS | Aqua | arboard (direct) | Supported |
 
 ### Single binary, runtime detection
 
@@ -59,6 +59,7 @@ This forces the app into XWayland mode. The arboard backend works normally. No s
 | v0.3 | Wayland + Polish | Full platform support, persistent undo, Union-Find grouping, UI complete | Yes — professor demo |
 | v0.4 | DSA Expansion + System | Skip List ranking, auto-categorization, global hotkey, auto-start, error logging, onboarding | Yes — professor demo |
 | v0.5 | Synapt Bridge | Cross-device clipboard via Synapt | No |
+| v0.7 | Quick Paste | Quick Paste, clip editing, full keyboard control, browsing a paired device's clipboard | Yes |
 | v1.0 | Release | Installable, documented, stable | Yes — public release |
 
 ---
@@ -277,13 +278,26 @@ Synapt's API runs on `http://127.0.0.1:57321`. SynaptClip's incoming listener ru
 
 ### API contract
 
-See `references/docs/api-contract.md` for the full endpoint specification, error format, mock server, and integration checklist.
+See `references/api-contract.md` for the full endpoint specification, error format, mock server, and integration checklist.
+
+---
+
+## v0.7: Quick Paste and Clipboard Browsing
+
+Target: Pasting an earlier clip no longer needs the panel, and a paired device's clipboard can be browsed when its owner allows it.
+
+- Quick Paste: a small window opened by its own global hotkey, in three designs with 3, 6 or 9 clips, that pastes into the previous app where the platform allows it
+- A practice tutorial for Quick Paste that uses made-up clips
+- View and edit a clip, saving the result as a new one
+- Full keyboard control of the panel and a shortcut guide
+- Browse a paired device's clipboard through Synapt, kept in memory only and off by default on the sharing device
+- A local clip list that Synapt uses for its `clip:` search; requests from web pages are refused
 
 ---
 
 ## v1.0 — Release
 
-Target: The first publicly installable, documented, stable release. The app works on Linux (X11 and Wayland) and Windows. Synapt integration is functional. Installation requires no manual steps beyond downloading a binary or package.
+Target: The first publicly installable, documented, stable release. The app works on Linux (X11 and Wayland), Windows and macOS. Synapt integration is functional. Installation requires no manual steps beyond downloading a binary or package.
 
 ### Packaging
 - Linux: `.rpm` package for Fedora/RHEL built via Tauri bundler
@@ -307,7 +321,6 @@ Target: The first publicly installable, documented, stable release. The app work
 
 ### What v1.0 is not
 - It is not a complete feature set forever. Post-v1.0 candidates include image clip support, KDE Wayland native support, and a GNOME Shell extension to replace the GCH dependency.
-- macOS is not a v1.0 target.
 
 ---
 

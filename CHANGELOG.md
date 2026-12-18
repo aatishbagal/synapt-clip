@@ -2,6 +2,24 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.7.0]
+### Added
+- Quick Paste: press Ctrl+Alt+V (Control+Option+V on a Mac) to pick a recent clip without opening the panel. Choose between three designs, 3, 6 or 9 clips, and where it appears
+- Quick Paste pastes into the app you were using. On a Mac this needs the Accessibility permission, and on Wayland the clip is copied for you to paste
+- A short Quick Paste tutorial with made-up clips, in first-launch setup, What's New and Settings
+- View and edit a clip, and save the result as a new clip
+- Browse the clipboard of a paired device that shares it with you. Needs Synapt 0.7.0 on both devices
+- Use the whole panel from the keyboard: the right arrow opens a clip's actions and Tab switches categories
+- Keyboard shortcut guide: press ? in an empty search box, or use the keyboard button in the header
+- Enter key setting: copy the selected clip, or paste it into the app you were using
+- Open on setting: show SynaptClip on the screen with the cursor or on the primary screen. On Wayland the desktop decides
+- Synapt can search and copy your clips when you type `clip:` there
+### Changed
+- Deleting a single clip now asks first
+- Bundled SynaptCore 0.3.0
+### Security
+- The local API used by Synapt now refuses requests from web pages
+
 ## [0.6.2] - 2026-12-01 (hotfix)
 ### Added
 - A notice at the bottom of the panel when an update is ready, with Install and Dismiss
