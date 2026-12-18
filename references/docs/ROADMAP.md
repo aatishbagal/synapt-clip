@@ -292,6 +292,7 @@ Target: Pasting an earlier clip no longer needs the panel, and a paired device's
 - Full keyboard control of the panel and a shortcut guide
 - Browse a paired device's clipboard through Synapt, kept in memory only and off by default on the sharing device
 - A local clip list that Synapt uses for its `clip:` search; requests from web pages are refused
+- The Excluded apps setting from v0.3 is hidden: it needs each platform to report which app made a copy, which no backend does yet
 
 ---
 

@@ -105,6 +105,13 @@ const SYSTEM_CATEGORY_HINTS: Record<string, string> = {
   Color: "Hex colors such as #1a2b3c",
 };
 
+/**
+ * Whether the Excluded apps setting is shown. Off: nothing records which app a
+ * clip came from yet, so the list cannot take effect. A saved list is kept for
+ * when it can.
+ */
+const EXCLUDED_APPS_AVAILABLE = false;
+
 function parseExcluded(raw: string | undefined): string[] {
   if (!raw) return [];
   try {
@@ -569,64 +576,66 @@ export function Settings({ onClose }: SettingsProps) {
           </Row>
         </Section>
 
-        <Section title="Clipboard">
-          <div className="flex flex-col gap-2">
-            <p className="text-xs" style={{ color: "var(--muted)" }}>
-              Excluded apps - clips from these source apps will be ignored.
-            </p>
-            <div className="flex flex-wrap gap-1">
-              {excluded.length === 0 && (
-                <span className="text-xs" style={{ color: "var(--muted)" }}>
-                  No apps excluded.
-                </span>
-              )}
-              {excluded.map((app) => (
-                <span
-                  key={app}
-                  className="flex items-center gap-1 text-xs rounded"
-                  style={{
-                    backgroundColor: "var(--surface-hover)",
-                    padding: "0 4px 0 8px",
-                  }}
-                >
-                  {app}
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveExcluded(app)}
-                    aria-label={`Stop excluding ${app}`}
-                    className="icon-button"
+        {EXCLUDED_APPS_AVAILABLE && (
+          <Section title="Clipboard">
+            <div className="flex flex-col gap-2">
+              <p className="text-xs" style={{ color: "var(--muted)" }}>
+                Excluded apps - clips from these source apps will be ignored.
+              </p>
+              <div className="flex flex-wrap gap-1">
+                {excluded.length === 0 && (
+                  <span className="text-xs" style={{ color: "var(--muted)" }}>
+                    No apps excluded.
+                  </span>
+                )}
+                {excluded.map((app) => (
+                  <span
+                    key={app}
+                    className="flex items-center gap-1 text-xs rounded"
+                    style={{
+                      backgroundColor: "var(--surface-hover)",
+                      padding: "0 4px 0 8px",
+                    }}
                   >
-                    <X size={12} />
-                  </button>
-                </span>
-              ))}
+                    {app}
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveExcluded(app)}
+                      aria-label={`Stop excluding ${app}`}
+                      className="icon-button"
+                    >
+                      <X size={12} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={excludedInput}
+                  onChange={(e) => setExcludedInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      handleAddExcluded();
+                    }
+                  }}
+                  placeholder="App identifier, e.g. com.1password.1password"
+                  aria-label="App to exclude"
+                  className="input flex-1"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddExcluded}
+                  disabled={excludedInput.trim().length === 0}
+                  className="btn btn-secondary"
+                >
+                  Add
+                </button>
+              </div>
             </div>
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                value={excludedInput}
-                onChange={(e) => setExcludedInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    handleAddExcluded();
-                  }
-                }}
-                placeholder="App identifier, e.g. com.1password.1password"
-                aria-label="App to exclude"
-                className="input flex-1"
-              />
-              <button
-                type="button"
-                onClick={handleAddExcluded}
-                disabled={excludedInput.trim().length === 0}
-                className="btn btn-secondary"
-              >
-                Add
-              </button>
-            </div>
-          </div>
-        </Section>
+          </Section>
+        )}
 
         <Section title="Categories">
           {systemNames.map((name) => (

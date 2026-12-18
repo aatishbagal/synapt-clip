@@ -17,6 +17,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 - Deleting a single clip now asks first
 - Bundled SynaptCore 0.3.0
+### Removed
+- The Excluded apps setting is hidden. SynaptClip cannot yet tell which app a clip came from, so the list never took effect
 ### Security
 - The local API used by Synapt now refuses requests from web pages
 
