@@ -1,12 +1,13 @@
 {
   "name": "synapt-clip",
   "private": true,
-  "version": "0.6.2",
+  "version": "0.7.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
+    "test": "node --test src/**/*.test.ts",
     "tauri": "tauri"
   },
   "dependencies": {

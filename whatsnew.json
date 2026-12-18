@@ -1,6 +1,17 @@
 {
   "versions": [
     {
+      "version": "0.7.0",
+      "date": "2026-12-18",
+      "headline": "Quick Paste, clip editing and browsing other devices",
+      "action": "quickpaste_tutorial",
+      "highlights": [
+        "Pick a recent clip from anywhere with Quick Paste",
+        "Edit a clip and save it as a new one",
+        "Browse the clipboard of a paired device that shares it with you"
+      ]
+    },
+    {
       "version": "0.6.2",
       "date": "2026-12-01",
       "headline": "Update notice on the panel",

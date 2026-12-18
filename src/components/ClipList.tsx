@@ -4,6 +4,7 @@ import { RESULT_ITEM, ITEM_EXIT } from "../animations";
 import { ClipCard } from "./ClipCard";
 import { EmptyState } from "./EmptyState";
 import type { Clip } from "../types/clip";
+import { useScrollIntoView } from "../panel/useScrollIntoView";
 
 // Only the first rows stagger in; later rows start at once so a long history
 // never makes the user wait for the entrance to finish.
@@ -21,6 +22,12 @@ interface ClipListProps {
   onToggleSelect?: (id: number) => void;
   onRightClick?: (clip: Clip, e: React.MouseEvent) => void;
   scrollToId?: number | null;
+  /** The keyboard selection, by clip id. */
+  selectedId?: number | null;
+  /** Id of the list element, for the search field's aria-controls. */
+  listId?: string;
+  /** Double click on a row. */
+  onOpen?: (id: number) => void;
 }
 
 function SkeletonRow() {
@@ -50,8 +57,12 @@ export function ClipList({
   onToggleSelect,
   onRightClick,
   scrollToId,
+  selectedId = null,
+  listId,
+  onOpen,
 }: ClipListProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  useScrollIntoView(containerRef, selectedId);
 
   // Bring a specific clip into view, used when the receive popup's View button
   // points at a clip that may be below the fold.
@@ -81,7 +92,13 @@ export function ClipList({
 
   return (
     // relative: popLayout pops removed rows out of flow against this container.
-    <div ref={containerRef} className="flex-1 overflow-y-auto relative">
+    <div
+      ref={containerRef}
+      id={listId}
+      role="listbox"
+      aria-label="Clips"
+      className="flex-1 overflow-y-auto relative"
+    >
       <AnimatePresence mode="popLayout">
         {clips.map((clip, index) => (
           <motion.div
@@ -91,12 +108,13 @@ export function ClipList({
           >
             <ClipCard
               clip={clip}
-              selected={clip.id === scrollToId}
+              selected={clip.id === scrollToId || clip.id === selectedId}
               onCopy={onCopy}
               onDelete={onDelete}
               bulkMode={bulkMode}
               isSelected={selectedIds?.has(clip.id) ?? false}
               onToggleSelect={onToggleSelect}
+              onOpen={onOpen}
               onRightClick={onRightClick ? (e) => onRightClick(clip, e) : undefined}
             />
           </motion.div>

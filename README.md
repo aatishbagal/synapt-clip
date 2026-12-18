@@ -14,7 +14,7 @@
   <a href="./LICENSE"><img alt="License" src="https://img.shields.io/github/license/aatishbagal/synapt-clip?label=license"></a>
 </p>
 
-A clipboard manager for Linux and Windows, built with Rust and Tauri v2. Captures clipboard history, provides search, and optionally integrates with [Synapt](https://github.com/aatishbagal/synapt) for cross-device clipboard sharing over LAN.
+A clipboard manager for Linux, Windows and macOS, built with Rust and Tauri v2. Captures clipboard history, provides search, and optionally integrates with [Synapt](https://github.com/aatishbagal/synapt) for cross-device clipboard sharing over LAN.
 
 Currently in active development.
 
@@ -76,19 +76,24 @@ CC=/usr/bin/clang cargo tauri dev
 
 ## Architecture
 
-See `references/docs/` for the source of truth on architecture and development guidelines:
+See `references/` for architecture and development guidelines:
 
-- `ROADMAP.md` -- version-by-version feature plan
-- `CONTRIBUTING.md` -- dev environment setup, code style, platform detection patterns
-- `synaptclip-blueprint.md` -- data model and architecture reference
+- `docs/ROADMAP.md` -- version-by-version feature plan
+- `docs/CONTRIBUTING.md` -- dev environment setup, code style, platform detection patterns
 - `api-contract.md` -- Synapt integration API specification
 
 ## Features
 
+### Quick Paste
+- Press Ctrl+Alt+V (Control+Option+V on a Mac) to pick a recent clip without opening the panel. Keep the other keys held and press V again to move on, then release to paste
+- Three designs, 3, 6 or 9 clips, and a choice of position on screen
+- Pastes into the app you were using on Windows, X11 and macOS. macOS needs the Accessibility permission; on Wayland the clip is copied for you to paste
+- A short tutorial with made-up clips
+
 ### Clipboard Capture
-- Background clipboard monitoring on X11, Wayland wlroots, and Wayland GNOME (via GCH extension)
+- Background clipboard monitoring on Windows, macOS, X11, Wayland wlroots, and Wayland GNOME (via GCH extension)
 - Runtime backend detection -- single binary, no user configuration required
-- Duplicate detection, configurable history limit, source app tracking
+- Duplicate detection, configurable history limit
 
 ### Search
 - Prefix, substring, and fuzzy (typo-tolerant) search
@@ -97,13 +102,15 @@ See `references/docs/` for the source of truth on architecture and development g
 
 ### Organization
 - Pin clips permanently, user-defined categories, bulk operations
-- Smart automatic grouping by source app or content prefix
+- Smart automatic grouping by content prefix
+- View and edit a clip, and save the result as a new one
 - Non-destructive delete with undo
 - Auto-categorization -- new clips are classified as Link, File Path, Code, Email, or Color
 
 ### System
 - Global hotkey to show the panel from anywhere (configurable in Settings)
-- Auto-start on login via systemd user service (Linux), installed on first run
+- Full keyboard control of the panel, with a shortcut guide (press ? in an empty search box)
+- Optional auto-start on login
 - File-based error logging with log rotation; crash reporter writes panic context to disk
 
 ### Storage
@@ -112,6 +119,7 @@ See `references/docs/` for the source of truth on architecture and development g
 
 ### Synapt Integration (optional)
 - Send and receive clipboard content across LAN devices when [Synapt](https://github.com/aatishbagal/synapt) is installed
+- Browse the clipboard of a paired device that shares it with you
 - No dependency on Synapt -- integration activates at runtime if detected
 
 ## Synapt Integration
@@ -125,6 +133,8 @@ When Synapt is installed and running on the same machine, SynaptClip gains cross
 - The most recent clipboard entry can be sent directly from the Devices section
 - Clips received from a peer appear in your local history, marked with the sender's device name
 - The tray icon tooltip shows how many devices are connected
+- "Browse clipboard" on a device shows its recent clips, if that device shares them. Sharing is off by default and is turned on in Synapt's Settings on that device. Both devices need version 0.7.0 of both apps
+- Typing `clip:` in Synapt searches your clipboard history
 
 ### How it works
 

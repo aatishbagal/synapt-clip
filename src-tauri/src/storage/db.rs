@@ -88,6 +88,24 @@ impl ClipRow {
     }
 }
 
+/// A clip row as stored, before its content is decompressed. Decoding can be
+/// slow for large clips, so callers may do it on a blocking worker.
+pub struct EncodedClip(ClipRow);
+
+impl EncodedClip {
+    /// Decompress the content and return the clip.
+    pub fn decode(self) -> Result<Clip, DbError> {
+        self.0.decode()
+    }
+}
+
+/// Decode stored clips on a blocking worker, keeping their order.
+pub async fn decode_on_worker(rows: Vec<EncodedClip>) -> Result<Vec<Clip>, DbError> {
+    tokio::task::spawn_blocking(move || rows.into_iter().map(EncodedClip::decode).collect())
+        .await
+        .map_err(|e| DbError::IoError(std::io::Error::other(format!("decode worker: {e}"))))?
+}
+
 pub struct Db {
     pool: SqlitePool,
 }
@@ -163,10 +181,71 @@ impl Db {
         rows.into_iter().map(|r| r.decode()).collect()
     }
 
+    /// The newest non-deleted clips, still encoded, in the same order as
+    /// [`Db::get_recent_clips`]. Read only.
+    pub async fn get_recent_encoded(&self, limit: i64) -> Result<Vec<EncodedClip>, DbError> {
+        let sql = format!(
+            "SELECT {CLIP_COLUMNS} FROM clips WHERE deleted_at IS NULL \
+             ORDER BY created_at DESC LIMIT ?"
+        );
+        let rows = sqlx::query_as::<_, ClipRow>(&sql)
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await?;
+        Ok(rows.into_iter().map(EncodedClip).collect())
+    }
+
+    /// The newest non-deleted text clips, still encoded, newest first. Clips
+    /// captured in the same second keep their insertion order. Read only.
+    pub async fn get_recent_text_encoded(&self, limit: i64) -> Result<Vec<EncodedClip>, DbError> {
+        let sql = format!(
+            "SELECT {CLIP_COLUMNS} FROM clips \
+             WHERE deleted_at IS NULL AND content_type = 'text' \
+             ORDER BY created_at DESC, id DESC LIMIT ?"
+        );
+        let rows = sqlx::query_as::<_, ClipRow>(&sql)
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await?;
+        Ok(rows.into_iter().map(EncodedClip).collect())
+    }
+
+    /// The newest live text clips for the paste picker, newest first, leaving
+    /// out pinned and received clips unless asked. Read only.
+    pub async fn get_picker_clips(
+        &self,
+        limit: i64,
+        include_pinned: bool,
+        include_received: bool,
+    ) -> Result<Vec<Clip>, DbError> {
+        let sql = format!(
+            "SELECT {CLIP_COLUMNS} FROM clips \
+             WHERE deleted_at IS NULL AND content_type = 'text' \
+               AND (? OR pinned = 0) \
+               AND (? OR source_app IS NULL OR source_app != 'synapt') \
+             ORDER BY created_at DESC, id DESC LIMIT ?"
+        );
+        let rows = sqlx::query_as::<_, ClipRow>(&sql)
+            .bind(include_pinned)
+            .bind(include_received)
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await?;
+        rows.into_iter().map(|r| r.decode()).collect()
+    }
+
+    /// The connection pool, for tests that inspect or arrange rows directly.
+    #[cfg(test)]
+    pub fn pool(&self) -> &SqlitePool {
+        &self.pool
+    }
+
+    /// Content of the newest live clip. Clips stored in the same second are
+    /// ordered by id, so this is always the one inserted last.
     pub async fn get_last_clip_content(&self) -> Result<Option<String>, DbError> {
         let row: Option<(String, bool)> = sqlx::query_as(
             "SELECT content, was_compressed FROM clips WHERE deleted_at IS NULL \
-             ORDER BY created_at DESC LIMIT 1",
+             ORDER BY created_at DESC, id DESC LIMIT 1",
         )
         .fetch_optional(&self.pool)
         .await?;

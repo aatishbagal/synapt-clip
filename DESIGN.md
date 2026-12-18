@@ -215,13 +215,14 @@ them instead of re-creating these styles inline.
 | `.section-heading` | Section Heading |
 | `.empty-state`, `.empty-state-title`, `.empty-state-detail` | Empty State (via the `EmptyState` component) |
 | `.error-text` | One-line plain-language error next to the action that failed |
+| `.menu`, `.menu-item` (+ `-danger`, `-muted`, `data-active`), `.menu-separator` | Context menu and action menu |
 
 A global `:focus-visible` rule draws a 2px `--accent` ring at 60% with a 1px offset, so
 keyboard focus is always visible and mouse clicks never show it. Tailwind's default
 `transition` timing is set to `--ease-standard` / 150ms in `tailwind.config.js`.
 
-Remaining difference: list rows still use selection-follows-hover (`onMouseEnter` moves
-the keyboard selection), so hover and selection look the same.
+Hover never moves the keyboard selection: hover is a fill only, and the selected row
+adds the 2px accent bar, so the two stay apart.
 
 ## Error Messages
 
@@ -283,6 +284,7 @@ Currently in use:
 - Receive popup: slides up from `translateY(100%)` on `SPRING`, exits on a stiffer spring through `AnimatePresence`
 - Context menu: scale 0.95 to 1 with opacity from the top-left, `SPRING_GENTLE`
 - Devices section: `FADE_IN`
+- Slide-in panes (edit pane, remote clipboard view): slide from the right over 200ms (`DURATION.medium`, `EASE_STANDARD`) and leave in 150ms; a full-width spring would take longer than 300ms to settle
 - App wrapper fade-in: `.panel-root`, 150ms `--ease-standard`
 - Receive popup auto-dismiss bar: `8000ms linear` (a countdown, pauses on hover; marked `data-motion-timer`)
 - Popup button opacity: `120ms ease`
@@ -297,7 +299,7 @@ Tailwind `transition-colors` and the `.panel-root` fade now use `--ease-standard
 - 50 (`z-50`) - context menu
 - 500 - receive popup
 - 1000 - Select popup
-- 2000 - What's New modal
+- 2000 - What's New modal, keyboard shortcut guide and Quick Paste tutorial (one at a time)
 
 ## Panel Layout
 
@@ -445,6 +447,106 @@ Implemented by `InlineConfirm` with `tone="danger"` (destructive confirm) or the
 - Items `px-3 py-1.5` 12px; hover `--surface-hover`
 
 No shadow. Items are buttons; the Assign Category submenu opens on hover, click or Enter, and Escape closes the menu.
+Both menus use the `.menu` and `.menu-item` classes. The keyboard highlight (`data-active`)
+is the selected-row look: `--surface-hover` fill plus the 2px `--accent` bar on the left.
+
+### Action Menu
+
+- Opened with ArrowRight on the selected clip row (caret at the end of the search text), directly under the row, or above it when the panel's bottom edge is too close (`AnchoredLayer`)
+- Items: Copy to clipboard, View and edit, Send via Synapt (only with Synapt running and a device online; a device list opens to the right when more than one is online), Delete
+- The search field keeps focus; the menu takes the arrow keys, Enter and Escape while it is open and the field announces the highlighted item through `aria-activedescendant`
+- ArrowUp and ArrowDown wrap, Enter runs, ArrowLeft or Escape closes the topmost level
+
+### Slide-in Pane
+
+- `SlideInPane` covers the search field, the tabs, the Devices section and the list, and leaves the header, the error line and the bottom notices visible; what it covers is `inert` while it is open
+- Top row: a labelled Back button (Escape does the same) and a 12px title
+- Used by the view and edit pane and the remote clipboard view; a click outside counts as Back except on popups and notices marked `data-keep-pane`
+
+### View and Edit Pane
+
+- Opens from the action menu's View and edit or a double click on a row; loads the full text with `get_clip_content` and shows "Loading the clip..." only after 300ms
+- A plain textarea (`.input`, 13px, 20px line height), monospace for clips in the Code category, selection in `--accent-soft`; not controlled by React, so a 1 MB clip stays responsive
+- Save as new clip (secondary) and Save and copy (primary, Cmd or Ctrl+Enter); the original is always kept, and a muted line says so
+- Leaving with unsaved changes asks "Discard your changes?" with `InlineConfirm`
+
+### Remote Clipboard View
+
+- Opens from "Browse clipboard" on a device row in the Devices section: shown for online devices, and for offline ones only while a list fetched earlier is still kept in memory
+- Shows the kept list at once (`get_cached_peer_clips`, no network) and fetches a fresh one when the device is online; Refresh fetches again and is disabled while the device is offline
+- A muted status line: "Last updated 5 minutes ago", or "Device is offline. Showing the list from 5 minutes ago."; "Getting the latest clips..." while a fetch runs
+- Filter field on top (local only, never asks the device), rows as `.list-row` with a one-line monospace preview and a muted line for age, source, Pinned and "Too long to copy from another device"
+- Enter or a click copies; "Copied" shows for 1.5s. Fetch errors are one `error-text` line naming the device and the next step; "not shared" also clears the list
+- Nothing from another device is written to localStorage, files, the database or logs: the list lives in React state and in the backend's memory
+
+### Panel keyboard
+
+The rules live in `src/panel/panelKeys.ts` (unit tested). The search field keeps focus
+while the arrows move the selection; ArrowUp on the first row returns to the field. Enter
+copies the selected clip and hides the panel; a click copies and keeps it open. Tab and
+Shift+Tab switch categories from an empty search field and do not wrap, so Tab past the
+last category (or Shift+Tab on All) moves focus on as usual. Escape closes the topmost
+layer only: What's New, the guide, a confirmation, a menu, a pane, the receive popup,
+the search text, then the panel. The receive popup leaves Enter and Escape to any layer
+above it. Every single-clip delete asks first with `InlineConfirm` under its row; Undo stays.
+
+### Quick Paste
+
+Called "Quick Paste" in every user-facing string; the code keeps the `picker`
+names (`paste_picker_*` keys, `picker::` module, `paste-picker` window label).
+Its own small window (`src/picker/PickerView.tsx`), opened by the Quick Paste shortcut.
+Three designs read the same snapshot and the keyboard model in `src/picker/keyboard.ts`;
+`paste_picker_style` is read when the picker opens.
+
+`paste_picker_count` is 3, 6 or 9 (default 6); any other stored value reads as 6.
+
+| Design | Cell | 3 clips | 6 clips | 9 clips |
+|---|---|---|---|---|
+| Horizontal | 176x88 card, 3-line preview, selected card scales to 1.04 | 560x136 | 1112x136 | 1664x136 |
+| Vertical | full-width `.list-row`, 56px, 2-line preview, age on the right | 480x216 | 480x384 | 480x552 |
+| Grid | 176x72 card, 2-line preview, always 3 per row | 560x120 | 560x200 | 560x280 |
+
+- Sizes are defined once, in Rust (`picker::window::picker_layout`), from the number of clips actually shown and the usable area of the screen it opens on (less the 24px placement margin), and sent in the snapshot as `layout`; the window is sized before it is placed and shown, and the view never measures. 8px gap and padding, 32px footer, never narrower than 360px
+- When the natural size does not fit the screen, cards narrow down to 136px, then the clip area scrolls (`scroll_x`, `scroll_y` in the layout) with an 8px scrollbar in 12px of reserved room, and the highlighted clip is scrolled into view (instantly under reduced motion). Grid keeps 3 columns; a partial last row is left aligned with empty cells
+- `.picker-card`: `--surface` fill, 6px radius; selected is `--surface-hover` plus the focus ring, never a shadow or border. Vertical rows use the panel's selected row
+- Each clip: preview (monospace for the Code category), then muted age and "Pinned" or "Received"
+- Footer: a muted key hint written from the real shortcut ("V next, Shift back, release to paste, Esc cancel"), replaced by what happened (copied only, permission needed with Enable, failed)
+- No clips: "Nothing copied yet" and "Esc closes"
+
+### Settings rows
+
+- New sections go in their own component (`PasteSettings.tsx` holds Panel and Quick Paste) and use `Section`, `Row`, `RowLabel` and `ToggleRow` from `SettingsLayout.tsx`
+- A row with a sublabel: 12px label in `--text`, 11px sublabel in `--muted` under it; the control on the right
+- Every control saves on change; a failed save puts the stored value back and shows one `error-text` line under the row
+- `Select` takes a `label` for its accessible name ("Design: Horizontal"); ArrowUp and ArrowDown open it and move through the options, Enter chooses, Escape closes and returns focus
+- Shortcut recorders read keys with `src/settings/hotkeys.ts`, pause both global shortcuts while focused, and Escape cancels
+
+### Keyboard Shortcut Guide
+
+- `ShortcutGuide`, a modal built like What's New: `--backdrop`, a 480px `--surface` card with a 1px `--border` and 8px radius, the fade and spring presets (fade only under reduced motion)
+- Opens with "?" from an empty search field with nothing else open (the typed character, so any layout; not with Ctrl, Option or Cmd held) and from the keyboard icon in the header, named "Keyboard shortcuts"
+- Escape, Close or a backdrop click close only the guide; focus stays inside while open and returns to the search field
+- Content is one array in `src/panel/shortcuts.ts` (unit tested), with the panel and picker shortcuts read from settings and the platform's modifier names
+- Key labels are plain muted monospace text, never pills. It does not open over What's New or a crash report
+
+### Quick Paste Tutorial
+
+- `QuickPasteTutorial`, a modal built like What's New: `--backdrop`, a 440px `--surface` card (narrower windows: 16px from the edges, scrolls if short), 1px `--border`, 8px radius, 24px padding, the fade and spring presets (fade only under reduced motion), focus on the card while open (Tab stays inside) and returned on close
+- Opens over the window that asked for it: the panel (What's New), the Settings window (Show tutorial) or onboarding. Never over another modal or the crash popup
+- Ways in: an optional "Try Quick Paste" onboarding step before the last one (Try it, Skip; new users only, skipping saves nothing), "See how it works" (`.btn-secondary`, left of Got it) on a What's New card whose whatsnew.json entry has `"action": "quickpaste_tutorial"`, and "Show tutorial" (`.btn-secondary`) in the Quick Paste section of Settings
+- Order: crash report, What's New, tutorial, guide. From What's New the tutorial waits for the card's exit animation; the receive popup and the update notice wait while it is open; hiding the window closes it
+- Four lessons, each passed by doing it once: open, move, choose, close without choosing. No intro, no failing: a slip closes the practice and the lesson waits. Progress is quiet text ("2 of 4"), never dots or pills; Skip (`.btn-ghost`) moves on
+- The card shows the user's shortcut as key caps (56px high, 8px radius, monospace; macOS names and symbols such as control and option, PC names such as Ctrl and Alt) with one short line under them. A held key takes the pressed style: `--accent` border on `--surface-hover`, 1px down (no movement under reduced motion). The close lesson adds "then" and an Esc cap
+- A passed lesson shows a 56px `--success` check with a one-word label, then the next lesson's keys. The last shows the check, "You're set", the shortcut, the macOS Accessibility line only when it is not granted, and Done; it closes by itself after a few seconds unless it is asking for permission
+- The practice Quick Paste opens where Quick Paste does, at its real size, design, count and position: a separate display-only window (`quickpaste-practice`, `practice_strip.rs`) that never takes focus, lets clicks through and draws made-up clips with the real `ClipCells` and a footer line "Practice with made-up clips. Nothing is pasted." The tutorial sends it only the highlighted index and theme; it hides whenever practice ends
+- Escape cancels an open practice first, then closes the tutorial (except during the close lesson, where it waits)
+- While open and focused, the real Quick Paste shortcut is redirected to it (`practice.rs`); nothing is unregistered, and the redirect ends with the tutorial, its window hiding or losing focus, or a 3 minute timeout renewed every minute
+- It only calls the commands in `src/tutorial/bridge.ts`, none of which touch clips, the clipboard or history
+
+### Test Build Badge
+
+- `TestBuildBadge`, at the right of the top bar: "Test build 0.7.0-beta.1 (774098a, uncommitted)", 11px `--danger` text in a 1px dotted `--danger` outline, 4px radius, truncated when space is short
+- The one exception to the no-badges rule. It appears only when `build-label.txt` has a label, so a stable release never shows it. Do not reuse the style
 
 ### Receive Popup
 

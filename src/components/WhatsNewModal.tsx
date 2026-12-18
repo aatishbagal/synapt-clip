@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from "react";
 import { X } from "lucide-react";
 import { motion, useIsPresent, useReducedMotion } from "motion/react";
 import { FADE_IN, SPRING } from "../animations";
+import { whatsNewActionLabel } from "../utils/whatsNew";
 
 /** One release from the bundled whatsnew.json (`get_whats_new`). */
 export interface WhatsNewEntry {
@@ -10,6 +11,8 @@ export interface WhatsNewEntry {
   date: string | null;
   headline: string;
   highlights: string[];
+  /** Optional action, such as "quickpaste_tutorial". Unknown values show nothing. */
+  action?: string | null;
 }
 
 interface WhatsNewModalProps {
@@ -18,6 +21,8 @@ interface WhatsNewModalProps {
   data: WhatsNewEntry;
   onDismiss: () => void;
   onSeeAll: () => void;
+  /** Run the entry's action. The modal closes first. */
+  onAction?: () => void;
 }
 
 /** "2026-10-17" as "October 2026", read as local midnight so the month never shifts. */
@@ -31,7 +36,7 @@ function formatReleaseDate(date: string): string {
  * Release notes for one version, over a dimmed window. The parent wraps it in
  * AnimatePresence for the exit, during which further actions are ignored.
  */
-export function WhatsNewModal({ title, data, onDismiss, onSeeAll }: WhatsNewModalProps) {
+export function WhatsNewModal({ title, data, onDismiss, onSeeAll, onAction }: WhatsNewModalProps) {
   const reduceMotion = useReducedMotion();
   const isPresent = useIsPresent();
   const gotItRef = useRef<HTMLButtonElement>(null);
@@ -39,6 +44,13 @@ export function WhatsNewModal({ title, data, onDismiss, onSeeAll }: WhatsNewModa
   const dismiss = useCallback(() => {
     if (isPresent) onDismiss();
   }, [isPresent, onDismiss]);
+
+  const actionLabel = onAction ? whatsNewActionLabel(data.action) : null;
+  const runAction = () => {
+    if (!isPresent || !onAction) return;
+    onDismiss();
+    onAction();
+  };
 
   const seeAll = () => {
     if (!isPresent) return;
@@ -134,9 +146,16 @@ export function WhatsNewModal({ title, data, onDismiss, onSeeAll }: WhatsNewModa
           >
             See all changes
           </button>
-          <button ref={gotItRef} type="button" onClick={dismiss} className="btn btn-primary">
-            Got it
-          </button>
+          <div className="flex items-center gap-2">
+            {actionLabel && (
+              <button type="button" onClick={runAction} className="btn btn-secondary">
+                {actionLabel}
+              </button>
+            )}
+            <button ref={gotItRef} type="button" onClick={dismiss} className="btn btn-primary">
+              Got it
+            </button>
+          </div>
         </div>
       </motion.div>
     </motion.div>

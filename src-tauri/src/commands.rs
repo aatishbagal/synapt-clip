@@ -44,6 +44,7 @@ pub async fn get_pinned_clips(state: State<'_, AppState>) -> Result<Vec<Clip>, S
         .map_err(|e| e.to_string())
 }
 
+/// Put a stored clip on the clipboard without recording it again.
 #[tauri::command]
 pub async fn copy_clip(state: State<'_, AppState>, id: i64) -> Result<(), String> {
     let clip = state
@@ -53,16 +54,8 @@ pub async fn copy_clip(state: State<'_, AppState>, id: i64) -> Result<(), String
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "Clip not found".to_string())?;
 
-    tokio::task::spawn_blocking(move || {
-        let mut clipboard =
-            arboard::Clipboard::new().map_err(|e| format!("Failed to open clipboard: {e}"))?;
-        clipboard
-            .set_text(&clip.content)
-            .map_err(|e| format!("Failed to set clipboard: {e}"))?;
-        Ok::<(), String>(())
-    })
-    .await
-    .map_err(|e| format!("Task join error: {e}"))?
+    crate::clipboard::self_copy::copy_text(&state.self_copy, &state.clipboard_writer, clip.content)
+        .await
 }
 
 #[tauri::command]
@@ -165,42 +158,15 @@ pub async fn search_clips(
     state: State<'_, AppState>,
     query: String,
 ) -> Result<Vec<SearchResultDto>, String> {
-    if query.trim().is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let recent = state
-        .db
-        .get_recent_clips(500)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    let recent_ids: Vec<i64> = recent.iter().take(20).map(|c| c.id).collect();
-    let all_clips: Vec<(i64, String, bool)> = recent
-        .into_iter()
-        .map(|c| (c.id, c.content, c.pinned))
-        .collect();
-
-    let engine = state.search_engine.lock().await;
-    let mut results = engine.search(&query, &all_clips, &recent_ids);
-
-    let ranked_ids = state.clip_index.lock().await.iter_ranked();
-    let rank_map: std::collections::HashMap<i64, usize> = ranked_ids
-        .iter()
-        .enumerate()
-        .map(|(i, &id)| (id, i))
-        .collect();
-
-    results.sort_by(|a, b| {
-        let ra = rank_map.get(&a.clip_id).copied().unwrap_or(usize::MAX);
-        let rb = rank_map.get(&b.clip_id).copied().unwrap_or(usize::MAX);
-        let score_ord = b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal);
-        if a.score == b.score {
-            ra.cmp(&rb)
-        } else {
-            score_ord
-        }
-    });
+    let ranked = crate::search::ranked::ranked_search(
+        &state.db,
+        &state.search_engine,
+        &state.clip_index,
+        &query,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    let results = ranked.results;
 
     Ok(results
         .into_iter()
@@ -386,9 +352,18 @@ pub async fn set_setting(
     key: String,
     value: String,
 ) -> Result<(), String> {
+    if key == crate::window_placement::WINDOW_SCREEN_KEY
+        && !crate::window_placement::is_valid_screen_value(&value)
+    {
+        return Err(format!("window_screen must be cursor or primary, not {value:?}"));
+    }
+    crate::picker::settings::validate_generic(&key, &value)?;
     if key == "hotkey" {
         if crate::hotkey::uses_portal() {
             return Err("Change this shortcut through desktop shortcut settings".into());
+        }
+        if crate::hotkey::shortcuts_equal(&value, &crate::picker::settings::cached().hotkey) {
+            return Err("This shortcut already opens Quick Paste".into());
         }
         crate::hotkey::register_hotkey(&app, &value).await?;
     }
@@ -421,11 +396,23 @@ pub async fn set_setting(
                 }
             }
         }
+        crate::window_placement::WINDOW_SCREEN_KEY => {
+            crate::window_placement::set_cached_mode(
+                crate::window_placement::parse_screen_mode(Some(&value)),
+            );
+        }
         "theme" => {
             let _ = app.emit("settings:theme_changed", &value);
         }
         "hotkey" => {
             let _ = app.emit("settings:hotkey_changed", &value);
+        }
+        crate::picker::settings::PANEL_ENTER_ACTION_KEY => {
+            let _ = app.emit("settings:panel_enter_action_changed", &value);
+        }
+        k if crate::picker::settings::is_picker_key(k) => {
+            crate::picker::settings::update_cached(k, &value);
+            let _ = app.emit("settings:paste_picker_changed", crate::picker::settings::cached());
         }
         _ => {}
     }
@@ -479,10 +466,11 @@ pub async fn pause_hotkey(app: AppHandle) -> Result<(), String> {
     crate::hotkey::unregister_hotkey(&app)
 }
 
-/// Re-register the stored hotkey after the recorder closes.
+/// Re-register the stored panel and paste picker hotkeys after the recorder
+/// closes.
 ///
-/// Reads the preference back from the database rather than trusting the caller,
-/// so a cancelled recording restores exactly what was in effect before.
+/// Reads the preferences back from the database rather than trusting the
+/// caller, so a cancelled recording restores exactly what was in effect before.
 #[tauri::command]
 pub async fn resume_hotkey(
     app: AppHandle,
@@ -494,7 +482,172 @@ pub async fn resume_hotkey(
         .await
         .map_err(|e| e.to_string())?
         .unwrap_or_else(|| crate::hotkey::DEFAULT_HOTKEY.to_string());
-    crate::hotkey::register_hotkey(&app, &hotkey).await
+    let picker = state
+        .db
+        .get_setting(crate::picker::settings::HOTKEY_KEY)
+        .await
+        .map_err(|e| e.to_string())?
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| crate::picker::settings::DEFAULT_HOTKEY.to_string());
+    crate::hotkey::resume_all(&app, &hotkey, &picker).await
+}
+
+/// Every paste picker preference, with defaults for unset values.
+#[tauri::command]
+pub fn get_paste_picker_settings() -> crate::picker::settings::PickerSettings {
+    crate::picker::settings::cached()
+}
+
+/// Change the paste picker shortcut. It is registered before it is saved, so on
+/// any failure the previous shortcut stays active and stored.
+#[tauri::command]
+pub async fn set_paste_picker_hotkey(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    hotkey: String,
+) -> Result<(), crate::hotkey::HotkeyError> {
+    use crate::hotkey::{HotkeyError, HotkeyErrorKind};
+    use crate::picker::settings::HOTKEY_KEY;
+
+    if crate::hotkey::uses_portal() {
+        return Err(HotkeyError::new(
+            HotkeyErrorKind::RegistrationFailed,
+            "Change this shortcut through desktop shortcut settings",
+        ));
+    }
+    let panel = state
+        .db
+        .get_setting("hotkey")
+        .await
+        .map_err(|e| HotkeyError::new(HotkeyErrorKind::RegistrationFailed, e.to_string()))?
+        .unwrap_or_else(|| crate::hotkey::DEFAULT_HOTKEY.to_string());
+    let hotkey = crate::hotkey::validate_picker_hotkey(&hotkey, &panel)?;
+    let previous = crate::picker::settings::cached().hotkey;
+    crate::hotkey::register_picker_hotkey(&app, &hotkey)
+        .await
+        .map_err(|e| HotkeyError::new(HotkeyErrorKind::RegistrationFailed, e))?;
+    if let Err(e) = state.db.set_setting(HOTKEY_KEY, &hotkey).await {
+        // Keep the OS binding in step with what is stored.
+        if let Err(restore) = crate::hotkey::register_picker_hotkey(&app, &previous).await {
+            tracing::warn!("hotkey: could not restore the paste picker shortcut: {restore}");
+        }
+        return Err(HotkeyError::new(
+            HotkeyErrorKind::RegistrationFailed,
+            format!("Could not save the shortcut: {e}"),
+        ));
+    }
+    crate::picker::settings::update_cached(HOTKEY_KEY, &hotkey);
+    let _ = app.emit("settings:paste_picker_changed", crate::picker::settings::cached());
+    Ok(())
+}
+
+/// Choose the clip at `index` in the open picker's list. The index is resolved
+/// against the list kept in Rust; the window never sends clip text.
+#[tauri::command]
+pub async fn picker_choose(
+    app: AppHandle,
+    index: usize,
+) -> Result<crate::picker::ChooseResult, String> {
+    crate::picker::choose(&app, index).await
+}
+
+/// Copy a panel clip and paste it into the app that was in front before the
+/// panel opened: the Enter key when panel_enter_action is paste. Uses the
+/// paste picker's flow. When paste is not possible the clip is only copied,
+/// the panel stays open, and the result says why.
+#[tauri::command]
+pub async fn paste_clip_from_panel(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: i64,
+) -> Result<crate::picker::ChooseResult, String> {
+    let clip = state
+        .db
+        .get_clip_by_id(id)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Clip not found".to_string())?;
+    Ok(crate::picker::paste_from_panel(&app, clip.id, clip.content).await)
+}
+
+/// Close the picker without choosing.
+#[tauri::command]
+pub fn picker_cancel(app: AppHandle) {
+    crate::picker::cancel(&app, true);
+}
+
+/// The list for the current open, for a picker window that has just loaded.
+#[tauri::command]
+pub fn picker_snapshot() -> Option<crate::picker::PickerSnapshot> {
+    crate::picker::current_snapshot()
+}
+
+/// Whether automatic paste works in this session. Never shows a prompt.
+#[tauri::command]
+pub fn get_paste_support() -> crate::platform::paste::PasteSupport {
+    crate::platform::paste::support()
+}
+
+/// Start, renew or stop Quick Paste practice for the calling window. While it
+/// runs and that window has focus, the Quick Paste shortcut is sent to the
+/// window as a practice press instead of opening Quick Paste. Memory only.
+#[tauri::command]
+pub async fn set_quick_paste_practice(window: tauri::WebviewWindow, on: bool) {
+    let app = window.app_handle();
+    if on {
+        crate::practice::start(app, window.label());
+    } else {
+        crate::practice::stop(app, window.label());
+    }
+}
+
+/// Show the practice Quick Paste strip with clip `selected` highlighted, where
+/// Quick Paste would open, or hide it when `selected` is None. Only for the
+/// window that is practising; it draws made-up clips and reads no history.
+#[tauri::command]
+pub async fn set_quick_paste_practice_strip(
+    window: tauri::WebviewWindow,
+    selected: Option<usize>,
+    theme: String,
+) -> Result<(), String> {
+    let app = window.app_handle();
+    match selected {
+        Some(index) if crate::practice::is_running_for(window.label()) => {
+            crate::practice_strip::show(app, index, &theme)
+        }
+        _ => {
+            crate::practice_strip::hide(app);
+            Ok(())
+        }
+    }
+}
+
+/// Show the system permission prompt that automatic paste needs. Only called
+/// when the user asks; nothing prompts at startup. On macOS it also opens the
+/// Accessibility page of System Settings, because macOS shows its own prompt
+/// only once per app.
+#[tauri::command]
+pub fn request_paste_permission(app: AppHandle) -> crate::platform::paste::PasteSupport {
+    let support = crate::platform::paste::request_permission();
+    #[cfg(target_os = "macos")]
+    if support.needs_permission && !support.permission_granted {
+        use tauri_plugin_opener::OpenerExt;
+        if let Err(e) = app.opener().open_url(
+            crate::platform::paste::macos::ACCESSIBILITY_SETTINGS_URL,
+            None::<&str>,
+        ) {
+            tracing::warn!("paste: could not open the Accessibility settings: {e}");
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+    support
+}
+
+/// Whether the paste picker shortcut is registered, and why not when it is not.
+#[tauri::command]
+pub fn get_paste_picker_status(app: AppHandle) -> crate::picker::PickerStatus {
+    crate::picker::status_from(crate::hotkey::slot_info(&app, crate::hotkey::HotkeySlot::Picker))
 }
 
 /// Report whether the configured global hotkey is currently registered with the OS.
@@ -509,7 +662,8 @@ pub async fn open_settings(app: AppHandle) -> Result<(), String> {
     let window = app
         .get_webview_window("settings")
         .ok_or_else(|| "settings window not found".to_string())?;
-    window.center().map_err(|e| e.to_string())?;
+    let panel = app.get_webview_window("main");
+    crate::window_placement::position_settings_with_panel(&window, panel.as_ref());
     window.show().map_err(|e| e.to_string())?;
     window.set_focus().map_err(|e| e.to_string())?;
     Ok(())
@@ -529,6 +683,7 @@ pub async fn hide_window(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub async fn close_settings(app: AppHandle) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("settings") {
+        crate::practice::end_for_window(&app, "settings");
         window.hide().map_err(|e| e.to_string())?;
     }
     Ok(())
@@ -609,7 +764,7 @@ pub async fn show_main_window(app: AppHandle) -> Result<(), String> {
         .get_webview_window("main")
         .ok_or_else(|| "main window not found".to_string())?;
     crate::entrance::note_show();
-    window.center().map_err(|e| e.to_string())?;
+    crate::window_placement::position_before_show(&window);
     window.show().map_err(|e| e.to_string())?;
     window.set_focus().map_err(|e| e.to_string())?;
     Ok(())
@@ -692,13 +847,22 @@ pub async fn open_crash_report_email(content: String, app: tauri::AppHandle) -> 
 
 /// Build the mailto: URL for a crash report with `content` as its details.
 fn crash_report_mailto(content: &str) -> String {
+    crash_report_mailto_for(content, &crate::build_info::current())
+}
+
+/// [`crash_report_mailto`] for a given build, so tests can pass a label.
+fn crash_report_mailto_for(content: &str, build: &crate::build_info::BuildLabel) -> String {
     let app = crate::crash::APP_NAME;
     let version = env!("CARGO_PKG_VERSION");
     let os = os_label();
     let content = tail_chars(content, CRASH_REPORT_MAX_CHARS);
-    let subject = format!("Crash report - {app} v{version} - {os}");
+    let (subject_build, body_build) = match (build.label.as_deref(), build.summary()) {
+        (Some(label), Some(summary)) => (format!(" ({label})"), format!(" ({summary})")),
+        _ => (String::new(), String::new()),
+    };
+    let subject = format!("Crash report - {app} v{version}{subject_build} - {os}");
     let body = format!(
-        "Hi,\n\nI encountered a crash in {app} v{version} on {os}.\n\n\
+        "Hi,\n\nI encountered a crash in {app} v{version}{body_build} on {os}.\n\n\
          Crash details:\n\n{content}\n\n---\n\
          This report was generated automatically from the crash log."
     );
@@ -731,6 +895,13 @@ pub fn get_app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
+/// Test build label and source commit embedded at compile time. Separate
+/// from [`get_app_version`] so the update check and What's New never see it.
+#[tauri::command]
+pub fn get_build_label() -> crate::build_info::BuildLabel {
+    crate::build_info::current()
+}
+
 /// Settings key holding the last version whose What's New the user has seen.
 const LAST_SEEN_VERSION_KEY: &str = "last_seen_version";
 
@@ -745,6 +916,10 @@ pub struct VersionEntry {
     pub headline: String,
     /// Up to six user-facing highlights, most important first.
     pub highlights: Vec<String>,
+    /// Optional thing the card offers to show, such as `quickpaste_tutorial`.
+    /// Older files have none, and the app ignores values it does not know.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -825,6 +1000,36 @@ mod whats_new_tests {
         for v in &versions {
             assert!(v.highlights.len() <= 6, "{} has more than 6 highlights", v.version);
         }
+    }
+
+    #[test]
+    fn action_is_optional() {
+        let without = parse_whats_new(
+            r#"{"versions":[{"version":"0.6.2","date":null,"headline":"h","highlights":["a"]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(without[0].action, None);
+        let with = parse_whats_new(
+            r#"{"versions":[{"version":"0.7.0","date":null,"headline":"h","action":"quickpaste_tutorial","highlights":[]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(with[0].action.as_deref(), Some("quickpaste_tutorial"));
+        // A value this version does not know still parses; the card shows no button.
+        let unknown = parse_whats_new(
+            r#"{"versions":[{"version":"0.8.0","date":null,"headline":"h","action":"later","highlights":[]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(unknown[0].action.as_deref(), Some("later"));
+    }
+
+    #[test]
+    fn missing_action_is_not_sent_to_the_ui() {
+        let versions = parse_whats_new(
+            r#"{"versions":[{"version":"0.6.2","date":null,"headline":"h","highlights":[]}]}"#,
+        )
+        .unwrap();
+        let json = serde_json::to_string(&versions[0]).unwrap_or_default();
+        assert!(!json.contains("action"), "{json}");
     }
 
     #[test]
@@ -1118,6 +1323,100 @@ pub async fn refresh_bridge_peers(
     Ok(body.peers)
 }
 
+/// The name Synapt's peer list gives a device, for logs.
+fn bridge_peer_name(state: &AppState, peer_id: &str) -> Option<String> {
+    let guard = match state.bridge_state.read() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    guard.peers.iter().find(|p| p.id == peer_id).map(|p| p.name.clone())
+}
+
+/// Fetch another device's recent clips through Synapt. On success the result
+/// replaces that device's cached snapshot.
+#[tauri::command]
+pub async fn browse_peer_clips(
+    state: State<'_, AppState>,
+    peer_id: String,
+    limit: Option<usize>,
+    query: Option<String>,
+) -> Result<crate::synapt::remote::PeerSnapshot, crate::synapt::remote::RemoteClipError> {
+    use crate::synapt::remote::{browse, BROWSE_TIMEOUT, SYNAPT_API};
+    let name = bridge_peer_name(&state, &peer_id);
+    browse(
+        &state.remote_clips,
+        SYNAPT_API,
+        &peer_id,
+        limit,
+        query.as_deref(),
+        BROWSE_TIMEOUT,
+        name.as_deref(),
+    )
+    .await
+}
+
+/// The last snapshot fetched from a device, without any network call.
+#[tauri::command]
+pub fn get_cached_peer_clips(
+    state: State<'_, AppState>,
+    peer_id: String,
+) -> Option<crate::synapt::remote::PeerSnapshot> {
+    state.remote_clips.get(&peer_id)
+}
+
+/// Copy a clip from a device's cached snapshot to the local clipboard.
+#[tauri::command]
+pub async fn copy_remote_clip(
+    state: State<'_, AppState>,
+    peer_id: String,
+    clip_id: i64,
+) -> Result<(), crate::synapt::remote::RemoteClipError> {
+    crate::synapt::remote::copy_remote_clip(
+        &state.remote_clips,
+        &state.clipboard_writer,
+        &peer_id,
+        clip_id,
+    )
+    .await
+}
+
+/// The full stored text of one clip, for the edit pane. List results may be
+/// trimmed, so the pane reads the text here.
+#[tauri::command]
+pub async fn get_clip_content(
+    pipeline: State<'_, crate::clipboard::pipeline::Pipeline>,
+    id: i64,
+) -> Result<String, crate::edit::ClipEditError> {
+    crate::edit::clip_content(&pipeline, id).await
+}
+
+/// Save an edited clip as a new entry, optionally copying it. The original
+/// clip is left as it was.
+#[tauri::command]
+pub async fn save_edited_clip(
+    state: State<'_, AppState>,
+    pipeline: State<'_, crate::clipboard::pipeline::Pipeline>,
+    original_id: i64,
+    content: String,
+    copy_to_clipboard: bool,
+) -> Result<crate::edit::SaveEditResult, crate::edit::ClipEditError> {
+    crate::edit::save_edited_clip(
+        &pipeline,
+        &state.clipboard_writer,
+        original_id,
+        content,
+        copy_to_clipboard,
+    )
+    .await
+}
+
+/// Whether the panel can open on the screen with the cursor in this session:
+/// unsupported, with a short reason, on native Wayland.
+#[tauri::command]
+pub fn get_window_placement_support() -> crate::window_placement::PlacementSupport {
+    crate::window_placement::current_support()
+}
+
 /// Return the effective shortcut binding and any backend failure.
 #[tauri::command]
 pub fn get_hotkey_info(app: tauri::AppHandle) -> crate::hotkey::HotkeyInfo {
@@ -1224,5 +1523,18 @@ mod tests {
         assert_eq!(url.matches('&').count(), 1);
         assert!(url.contains("a%20%26%20b%20%3Fsubject%3Dx"));
         assert!(url.contains(crate::crash::APP_NAME));
+    }
+
+    #[test]
+    fn crash_report_mailto_names_the_test_build_only_when_labelled() {
+        let none = crate::build_info::build_label(None, Some("a1b2c3d"), false);
+        let url = crash_report_mailto_for("x", &none);
+        assert!(!url.contains("test%20build"));
+
+        let labelled = crate::build_info::build_label(Some("0.7.0-beta.1"), Some("a1b2c3d"), true);
+        let url = crash_report_mailto_for("x", &labelled);
+        let (subject, body) = url.split_once("&body=").unwrap();
+        assert!(subject.contains("%280.7.0-beta.1%29"));
+        assert!(body.contains("test%20build%200.7.0-beta.1%2C%20commit%20a1b2c3d%20with%20uncommitted%20changes"));
     }
 }
