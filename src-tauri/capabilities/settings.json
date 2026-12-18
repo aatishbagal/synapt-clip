@@ -1,0 +1,11 @@
+{
+  "identifier": "settings",
+  "description": "Settings window and the Quick Paste practice strip: app events only (theme changes, tutorial presses, practice strip updates)",
+  "windows": [
+    "settings",
+    "quickpaste-practice"
+  ],
+  "permissions": [
+    "core:event:default"
+  ]
+}

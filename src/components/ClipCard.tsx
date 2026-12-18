@@ -4,6 +4,11 @@ import type { Clip } from "../types/clip";
 import { buildHighlightSegments } from "../utils/highlight";
 import { relativeTime } from "../utils/time";
 
+/** DOM id of a clip's row, for aria-activedescendant and scrolling. */
+export function clipRowId(id: number): string {
+  return `clip-row-${id}`;
+}
+
 interface ClipCardProps {
   clip: Clip;
   onCopy: (id: number) => void;
@@ -15,6 +20,8 @@ interface ClipCardProps {
   hideDelete?: boolean;
   onRightClick?: (e: React.MouseEvent) => void;
   onToggleSelect?: (id: number) => void;
+  /** Double click: open the clip in the view and edit pane. */
+  onOpen?: (id: number) => void;
 }
 
 function formatBytes(n: number): string {
@@ -40,6 +47,7 @@ export function ClipCard({
   hideDelete,
   onRightClick,
   onToggleSelect,
+  onOpen,
 }: ClipCardProps) {
   const [copied, setCopied] = useState(false);
 
@@ -99,11 +107,24 @@ export function ClipCard({
 
   return (
     <div
+      id={clipRowId(clip.id)}
+      data-clip-id={clip.id}
       onClick={handleCardClick}
+      onDoubleClick={
+        onOpen && !bulkMode
+          ? (e) => {
+              e.stopPropagation();
+              onOpen(clip.id);
+            }
+          : undefined
+      }
       onContextMenu={handleContextMenu}
       data-selected={highlighted}
       aria-selected={highlighted}
       role="option"
+      // Named by its text and age, not by the tooltip, so moving the
+      // selection announces which clip it is on.
+      aria-label={`${text.slice(0, 120)}${extraLines > 0 ? `, ${extraLines} more lines` : ""}, ${relativeTime(clip.created_at)}`}
       title={bulkMode ? undefined : "Click to copy. Right-click for more actions."}
       className="list-row flex items-center gap-2"
     >

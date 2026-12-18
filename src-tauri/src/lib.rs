@@ -1,19 +1,25 @@
+mod build_info;
 mod category_detect;
 mod clipboard;
 mod commands;
 mod crash;
+mod edit;
 mod entrance;
 mod dsa;
 mod hotkey;
+mod picker;
 mod platform;
+mod practice;
+mod practice_strip;
 mod search;
 mod share;
 mod storage;
 mod synapt;
 mod tray;
 mod updates;
+mod window_placement;
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, RwLock};
 
 use tauri::{Emitter, Manager};
@@ -37,6 +43,12 @@ pub struct AppState {
     pub clip_index: Arc<Mutex<SkipList>>,
     pub clip_count: Arc<AtomicUsize>,
     pub bridge_state: crate::synapt::bridge::SharedBridgeState,
+    /// Copies the app makes itself, so the watcher does not record them again.
+    pub self_copy: Arc<clipboard::self_copy::SelfCopyGuard>,
+    /// Writes to the system clipboard.
+    pub clipboard_writer: clipboard::self_copy::ClipboardWriter,
+    /// Last snapshot of each browsed device's clipboard, in memory only.
+    pub remote_clips: Arc<crate::synapt::remote::RemoteClipCache>,
 }
 
 pub fn clip_score(created_at: &str, pinned: bool) -> f64 {
@@ -141,7 +153,14 @@ pub fn run() {
 
     setup_logging();
 
-    tracing::info!(version = env!("CARGO_PKG_VERSION"), "SynaptClip starting");
+    let build = build_info::current();
+    tracing::info!(
+        version = env!("CARGO_PKG_VERSION"),
+        build = build.label.as_deref().unwrap_or("none"),
+        commit = build.commit_text().as_deref().unwrap_or("unknown"),
+        "{} starting",
+        crash::APP_NAME,
+    );
 
     let rt = tokio::runtime::Runtime::new().expect("failed to create tokio runtime");
 
@@ -159,11 +178,22 @@ pub fn run() {
                 tracing::warn!("Failed to load initial clips: {e}");
                 Vec::new()
             });
+        window_placement::set_cached_mode(window_placement::parse_screen_mode(
+            db.get_setting(window_placement::WINDOW_SCREEN_KEY)
+                .await
+                .ok()
+                .flatten()
+                .as_deref(),
+        ));
         let hotkey_val = db
             .get_setting("hotkey")
             .await
             .unwrap_or(None)
             .unwrap_or_else(|| hotkey::DEFAULT_HOTKEY.to_string());
+        match db.get_all_settings().await {
+            Ok(all) => picker::settings::set_cached(picker::settings::PickerSettings::from_map(&all)),
+            Err(e) => tracing::warn!("Failed to load paste picker settings, using defaults: {e}"),
+        }
         (db, clips, hotkey_val)
     });
 
@@ -202,6 +232,8 @@ pub fn run() {
     let clip_count = Arc::new(AtomicUsize::new(initial_clips.len()));
     let bridge_state: crate::synapt::bridge::SharedBridgeState =
         Arc::new(RwLock::new(crate::synapt::bridge::BridgeState::inactive()));
+    let self_copy = Arc::new(clipboard::self_copy::SelfCopyGuard::new());
+    let clipboard_writer = clipboard::self_copy::system_clipboard_writer();
 
     let builder = tauri::Builder::default();
     let builder = if hotkey::uses_portal() {
@@ -222,6 +254,9 @@ pub fn run() {
             clip_index: clip_index.clone(),
             clip_count: clip_count.clone(),
             bridge_state: bridge_state.clone(),
+            self_copy: self_copy.clone(),
+            clipboard_writer: clipboard_writer.clone(),
+            remote_clips: Arc::new(crate::synapt::remote::RemoteClipCache::new()),
         })
         .setup(move |app| {
             // macOS: hide the Dock icon (tray-only app).
@@ -239,11 +274,26 @@ pub fn run() {
                 app.handle().clone(),
             ));
 
-            // Incoming-clip listener on port 57322: always runs, even when Synapt
-            // is not detected, since Synapt may start later.
+            // Loopback API on port 57322 (received clips, clip list, copy):
+            // always runs, even when Synapt is not detected, since Synapt may
+            // start later.
+            let events_handle = app.handle().clone();
+            let events: crate::synapt::listener::EventSink =
+                Arc::new(move |name: &str, payload: serde_json::Value| {
+                    if let Err(e) = events_handle.emit(name, payload) {
+                        tracing::warn!("listener: could not emit {name}: {e}");
+                    }
+                });
             tauri::async_runtime::spawn(crate::synapt::listener::start(
-                db.clone(),
-                app.handle().clone(),
+                crate::synapt::listener::ListenerState {
+                    db: db.clone(),
+                    search_engine: search_engine.clone(),
+                    clip_index: clip_index.clone(),
+                    self_copy: self_copy.clone(),
+                    clipboard: clipboard_writer.clone(),
+                    events,
+                    port: crate::synapt::listener::LISTENER_PORT,
+                },
             ));
 
             // Automatic update check: once shortly after startup, then about
@@ -286,9 +336,11 @@ pub fn run() {
 
             if let Some(settings_window) = app.get_webview_window("settings") {
                 let s = settings_window.clone();
+                let practice_app = app.handle().clone();
                 settings_window.on_window_event(move |event| {
                     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                         api.prevent_close();
+                        practice::end_for_window(&practice_app, "settings");
                         let _ = s.hide();
                     }
                 });
@@ -298,6 +350,17 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 if let Err(error) = hotkey::register_hotkey(&hotkey_app, &startup_hotkey).await {
                     tracing::warn!("hotkey: registration failed: {error}");
+                }
+                // The picker shortcut is optional: a failure never stops the
+                // app or the panel shortcut.
+                let picker_hotkey = picker::settings::cached().hotkey;
+                hotkey::set_desired(hotkey::HotkeySlot::Picker, &picker_hotkey);
+                if hotkey::shortcuts_equal(&picker_hotkey, &startup_hotkey) {
+                    tracing::warn!("hotkey: paste picker shortcut equals the panel shortcut, not registering it");
+                } else if let Err(error) =
+                    hotkey::register_picker_hotkey(&hotkey_app, &picker_hotkey).await
+                {
+                    tracing::warn!("hotkey: paste picker registration failed: {error}");
                 }
             });
 
@@ -342,15 +405,37 @@ pub fn run() {
             let watcher = clipboard::create_watcher(&backend);
             let (tx, mut rx) = tokio::sync::mpsc::channel::<clipboard::NewClip>(32);
 
-            let app_handle = app.handle().clone();
-            let db_writer = db.clone();
-            let engine_writer = search_engine.clone();
-            let depq_writer = expiry_depq.clone();
-            let history_writer = clip_history.clone();
-            let group_writer = group_manager.clone();
-            let index_writer = clip_index.clone();
-            let count_writer = clip_count.clone();
+            // The single path new clips take into history, shared by the
+            // watcher below and by saved edits.
+            let events_handle = app.handle().clone();
+            let tooltip_handle = app.handle().clone();
             let bridge_reader = bridge_state.clone();
+            let pipeline = clipboard::pipeline::Pipeline {
+                db: db.clone(),
+                search_engine: search_engine.clone(),
+                expiry_depq: expiry_depq.clone(),
+                clip_history: clip_history.clone(),
+                group_manager: group_manager.clone(),
+                clip_index: clip_index.clone(),
+                clip_count: clip_count.clone(),
+                self_copy: self_copy.clone(),
+                events: Arc::new(move |name: &str, payload: serde_json::Value| {
+                    if let Err(e) = events_handle.emit(name, payload) {
+                        tracing::warn!("Failed to emit {name} event: {e}");
+                    }
+                }),
+                on_count: Arc::new(move |count: usize| {
+                    let (bridge_active, peer_count) = bridge_snapshot(&bridge_reader);
+                    crate::tray::update_tray_tooltip(
+                        &tooltip_handle,
+                        count,
+                        bridge_active,
+                        peer_count,
+                    );
+                }),
+                history_limit: HISTORY_LIMIT,
+            };
+            app.manage(pipeline.clone());
 
             let setup_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -373,124 +458,8 @@ pub fn run() {
 
             tauri::async_runtime::spawn(async move {
                 while let Some(new_clip) = rx.recv().await {
-                    let is_probable_dup = engine_writer
-                        .lock()
-                        .await
-                        .is_probable_duplicate(&new_clip.content);
-
-                    if is_probable_dup {
-                        match db_writer.get_last_clip_content().await {
-                            Ok(Some(ref last)) if last == &new_clip.content => continue,
-                            Err(e) => {
-                                tracing::warn!("Failed to check last clip: {e}");
-                            }
-                            _ => {}
-                        }
-                    }
-
-                    match db_writer
-                        .insert_clip(
-                            &new_clip.content,
-                            &new_clip.content_type,
-                            new_clip.source_app.as_deref(),
-                        )
-                        .await
-                    {
-                        Ok(clip) => {
-                            engine_writer.lock().await.index_clip(clip.id, &clip.content);
-                            depq_writer
-                                .lock()
-                                .await
-                                .push((clip.created_at.clone(), clip.id));
-
-                            {
-                                let score = clip_score(&clip.created_at, clip.pinned);
-                                index_writer.lock().await.insert(score, clip.id);
-                            }
-
-                            // Auto-tag with a system category, unless the user
-                            // has switched that category's detection off.
-                            if let Some(category) =
-                                crate::category_detect::detect_system_category(&clip.content)
-                            {
-                                let key =
-                                    crate::category_detect::enabled_setting_key(category);
-                                let enabled = db_writer
-                                    .get_setting(&key)
-                                    .await
-                                    .ok()
-                                    .flatten()
-                                    .as_deref()
-                                    != Some("false");
-                                if enabled {
-                                    if let Err(e) =
-                                        db_writer.assign_category(clip.id, Some(category)).await
-                                    {
-                                        tracing::warn!("Failed to auto-assign category: {e}");
-                                    }
-                                }
-                            }
-
-                            {
-                                let mut history = history_writer.lock().await;
-                                let new_version = history.current().prepend(clip.clone());
-                                history.push(new_version);
-                            }
-
-                            let recent = match db_writer.get_recent_clips(21).await {
-                                Ok(r) => r,
-                                Err(e) => {
-                                    tracing::warn!("Failed to fetch recent for grouping: {e}");
-                                    Vec::new()
-                                }
-                            };
-                            {
-                                let mut mgr = group_writer.lock().await;
-                                mgr.add_clip(clip.id);
-                                for other in recent.iter() {
-                                    if other.id == clip.id {
-                                        continue;
-                                    }
-                                    if should_group(&clip, other) {
-                                        mgr.add_clip(other.id);
-                                        mgr.group_clips(clip.id, other.id);
-                                    }
-                                }
-                            }
-
-                            if let Err(e) = app_handle.emit("clip:new", &clip) {
-                                tracing::warn!("Failed to emit clip:new event: {e}");
-                            }
-
-                            let new_count = count_writer.fetch_add(1, Ordering::Relaxed) + 1;
-                            let (bridge_active, peer_count) = bridge_snapshot(&bridge_reader);
-                            crate::tray::update_tray_tooltip(
-                                &app_handle,
-                                new_count,
-                                bridge_active,
-                                peer_count,
-                            );
-
-                            let mut depq_guard = depq_writer.lock().await;
-                            while depq_guard.len() > HISTORY_LIMIT {
-                                if let Some((_, evict_id)) = depq_guard.pop_min() {
-                                    drop(depq_guard);
-                                    if let Err(e) = db_writer.hard_delete_clip(evict_id).await {
-                                        tracing::warn!("Failed to evict clip {evict_id}: {e}");
-                                    } else {
-                                        engine_writer.lock().await.remove_clip(evict_id, "");
-                                        group_writer.lock().await.remove_clip(evict_id);
-                                        index_writer.lock().await.remove(evict_id);
-                                    }
-                                    depq_guard = depq_writer.lock().await;
-                                } else {
-                                    break;
-                                }
-                            }
-                        }
-                        Err(e) => {
-                            tracing::warn!("Failed to insert clip: {e}");
-                        }
+                    if let Err(e) = pipeline.capture(new_clip).await {
+                        tracing::warn!("Failed to insert clip: {e}");
                     }
                 }
             });
@@ -525,6 +494,17 @@ pub fn run() {
             commands::configure_hotkey,
             commands::pause_hotkey,
             commands::resume_hotkey,
+            commands::get_paste_picker_settings,
+            commands::set_paste_picker_hotkey,
+            commands::get_paste_picker_status,
+            commands::picker_choose,
+            commands::paste_clip_from_panel,
+            commands::picker_cancel,
+            commands::picker_snapshot,
+            commands::get_paste_support,
+            commands::request_paste_permission,
+            commands::set_quick_paste_practice,
+            commands::set_quick_paste_practice_strip,
             clipboard::gch::get_gch_status,
             platform::detect::get_backend_status,
             commands::open_settings,
@@ -547,10 +527,17 @@ pub fn run() {
             commands::check_for_update,
             commands::install_update,
             commands::get_app_version,
+            commands::get_build_label,
             commands::get_bridge_state,
             commands::refresh_bridge_peers,
             commands::send_clip_to_peer,
             commands::send_latest_clip_to_peer,
+            commands::browse_peer_clips,
+            commands::get_cached_peer_clips,
+            commands::copy_remote_clip,
+            commands::get_clip_content,
+            commands::save_edited_clip,
+            commands::get_window_placement_support,
             commands::get_whats_new,
             commands::get_last_seen_version,
             commands::set_last_seen_version,
@@ -558,7 +545,14 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
-        .run(|_app, event| {
+        .run(|app, event| {
+            // Other devices' clips never outlive the process.
+            if let tauri::RunEvent::Exit = event {
+                if let Some(state) = app.try_state::<AppState>() {
+                    state.remote_clips.clear();
+                }
+                return;
+            }
             // Suppress Cmd+Q, the app menu's Quit and the Dock's Quit. `code` is
             // None only when the OS asked on the user's behalf; the tray menu
             // quits via AppHandle::exit, which arrives with Some(code) and is

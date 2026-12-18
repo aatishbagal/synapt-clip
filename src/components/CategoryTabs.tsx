@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import type { Category } from "../types/clip";
 import { InlineConfirm } from "./InlineConfirm";
@@ -30,6 +30,14 @@ export function CategoryTabs({
   onDeleteCategory,
 }: CategoryTabsProps) {
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const stripRef = useRef<HTMLDivElement>(null);
+
+  // Keep the active tab in view when Tab moves past the visible part of the strip.
+  useEffect(() => {
+    stripRef.current
+      ?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [active]);
 
   // A tab is deletable only when the user created it. System categories are
   // built in and are turned off from Settings rather than removed.
@@ -83,6 +91,7 @@ export function CategoryTabs({
   return (
     <div className="shrink-0" style={{ backgroundColor: TAB_BG }}>
       <div
+        ref={stripRef}
         role="tablist"
         aria-label="Clip categories"
         className="category-tabs flex items-center overflow-x-auto"

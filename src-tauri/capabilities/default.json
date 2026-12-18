@@ -1,7 +1,10 @@
 {
   "identifier": "default",
   "description": "Default capabilities for SynaptClip",
-  "windows": ["main"],
+  "windows": [
+    "main",
+    "paste-picker"
+  ],
   "permissions": [
     "core:default",
     "shell:allow-open"

@@ -1,11 +1,11 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { Trash2, Undo2, CheckSquare, X, Settings as SettingsIcon } from "lucide-react";
+import { Trash2, Undo2, CheckSquare, X, Keyboard, Settings as SettingsIcon } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { SearchBar } from "./SearchBar";
 import { ClipList } from "./ClipList";
-import { ClipCard } from "./ClipCard";
+import { ClipCard, clipRowId } from "./ClipCard";
 import { CategoryTabs } from "./CategoryTabs";
 import { GroupsView } from "./GroupsView";
 import { ContextMenu } from "./ContextMenu";
@@ -16,12 +16,43 @@ import { WhatsNewModal, type WhatsNewEntry } from "./WhatsNewModal";
 import { UpdateNotice } from "./UpdateNotice";
 import { useUpdateNotice } from "../hooks/useUpdateNotice";
 import { EmptyState } from "./EmptyState";
+import { TestBuildBadge } from "./TestBuildBadge";
 import { InlineConfirm } from "./InlineConfirm";
+import { ActionMenu } from "./ActionMenu";
+import { ClipEditPane } from "./ClipEditPane";
+import { RemoteBrowseView } from "./RemoteBrowseView";
+import type { PeerSnapshot } from "../types/remote";
+import type { ChooseResult, PickerSettings } from "../types/picker";
+import { ShortcutGuide } from "./ShortcutGuide";
+import { QuickPasteTutorial } from "./QuickPasteTutorial";
+import { isMacPlatform, shortcutGroups, type ShortcutGroup } from "../panel/shortcuts";
+import { parseEnterAction, pasteResultMessage, type EnterAction, type PanelMessage } from "../panel/enterAction";
+import { AnchoredLayer, anchorFor, type RowAnchor } from "./AnchoredLayer";
+import type { SearchKeyInfo } from "./SearchBar";
+import {
+  arrowRightOpensActions,
+  categoryOrder,
+  escapeStep,
+  questionOpensGuide,
+  indexOfId,
+  neighbourAfterRemoval,
+  nextCategory,
+  receivePopupTakesKeys,
+  tutorialMayOpen,
+  reconcileSelection,
+  rowDown,
+  rowUp,
+  tabSwitchesCategory,
+  type PanelLayers,
+} from "../panel/panelKeys";
+import { useScrollIntoView } from "../panel/useScrollIntoView";
 import { describeError } from "../utils/errors";
 import type { Category, Clip } from "../types/clip";
 import type { SearchResult } from "../types/search";
-import type { BridgeState } from "../types/synapt";
+import type { BridgeState, SynaptPeer } from "../types/synapt";
 import { useEntranceOnShow } from "../hooks/useEntranceOnShow";
+import { BRIDGE_REFRESH_MS, sameBridgeState } from "../panel/bridgeState";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { PANEL_ENTER, RESULT_ITEM, ITEM_EXIT } from "../animations";
 
 // Only the first rows stagger in; later rows start at once.
@@ -32,6 +63,12 @@ interface PanelProps {
 }
 
 type ContextState = { x: number; y: number; clip: Clip } | null;
+
+/** A layer opened under a clip row: the action menu or a delete confirmation. */
+type RowLayer = { clipId: number; anchor: RowAnchor } | null;
+
+/** Id of the list the search field drives. */
+const LIST_ID = "clip-list";
 
 type ReceivedClip = {
   clip_id: number;
@@ -54,7 +91,9 @@ export function Panel({ onOpenSettings }: PanelProps) {
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [activeQuery, setActiveQuery] = useState("");
-  const [selectedIndex, setSelectedIndex] = useState(-1);
+  // The keyboard selection, by clip id, so it never slides onto another clip
+  // when the list changes under it.
+  const [selectedId, setSelectedId] = useState<number | null>(null);
   const [activeTab, setActiveTab] = useState<string>("all");
   const [categories, setCategories] = useState<Category[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
@@ -63,25 +102,63 @@ export function Panel({ onOpenSettings }: PanelProps) {
   const [undoStack, setUndoStack] = useState(0);
   // Last failed action, in plain language. Every handler reports here so a
   // failure is never only a console line.
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionMessage, setActionMessage] = useState<PanelMessage | null>(null);
+  const setActionError = useCallback((text: string | null) => {
+    setActionMessage(text === null ? null : { tone: "danger", text });
+  }, []);
   const [confirmClear, setConfirmClear] = useState(false);
   const report = useCallback((err: unknown, fallback: string) => {
     setActionError(describeError(err, fallback));
-  }, []);
+  }, [setActionError]);
+  // What Enter does with the selected clip; read in the key handler.
+  const enterActionRef = useRef<EnterAction>("copy");
+  // The keyboard shortcut guide's content while it is open.
+  const [guide, setGuide] = useState<ShortcutGroup[] | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextState>(null);
   const [receivePopup, setReceivePopup] = useState<ReceivedClip | null>(null);
   const [crashReport, setCrashReport] = useState<CrashReport | null>(null);
   // The latest release notes and the running version they are shown for.
   const [whatsNew, setWhatsNew] = useState<{ entry: WhatsNewEntry; version: string } | null>(null);
   const [scrollToClipId, setScrollToClipId] = useState<number | null>(null);
-  // Lowest priority: never shown over the crash report or What's New.
-  const updateNotice = useUpdateNotice(crashReport !== null || whatsNew !== null);
+  // The Quick Paste tutorial, asked for from What's New. It opens only once
+  // What's New has finished closing and no crash report is up.
+  const [tutorialRequested, setTutorialRequested] = useState(false);
+  const [whatsNewOnScreen, setWhatsNewOnScreen] = useState(false);
+  const tutorialOpen = tutorialMayOpen({
+    requested: tutorialRequested,
+    whatsNewOnScreen: whatsNewOnScreen || whatsNew !== null,
+    crashReport: crashReport !== null,
+    guide: false,
+  });
+  // Lowest priority: never shown over the crash report, What's New or the tutorial.
+  const updateNotice = useUpdateNotice(crashReport !== null || whatsNew !== null || tutorialRequested);
   const [bridgeState, setBridgeState] = useState<BridgeState>({
     active: false,
     peers: [],
     api_version: null,
   });
   const rootRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const searchListRef = useRef<HTMLDivElement>(null);
+  const [actionMenu, setActionMenu] = useState<RowLayer>(null);
+  const [pendingDelete, setPendingDelete] = useState<RowLayer>(null);
+  // The highlighted action menu entry, announced through the search field.
+  const [menuActiveId, setMenuActiveId] = useState<string | null>(null);
+  // The clip open in the view and edit pane.
+  const [editClip, setEditClip] = useState<Clip | null>(null);
+  // The device whose clipboard is open in the browse view.
+  const [browsePeer, setBrowsePeer] = useState<{ id: string; name: string } | null>(null);
+  // Offline devices whose last list is still kept in memory by the backend.
+  const [cachedPeerIds, setCachedPeerIds] = useState<ReadonlySet<string>>(new Set());
+  const paneOpen = editClip !== null || browsePeer !== null;
+  const editOpenRef = useRef(false);
+  editOpenRef.current = paneOpen;
+  // Bumped to clear the search field from here.
+  const [clearSearchRequest, setClearSearchRequest] = useState(0);
+  // A clip to select as soon as it shows up in the list (a just-saved edit).
+  const pendingSelectRef = useRef<number | null>(null);
+  // Everything the slide-in pane covers; inert while a pane is open.
+  const coveredRef = useRef<HTMLDivElement>(null);
   const entrance = useEntranceOnShow(PANEL_ENTER);
 
   const reloadCategories = useCallback(() => {
@@ -154,6 +231,7 @@ export function Panel({ onOpenSettings }: PanelProps) {
         ]);
         const latest = versions[0];
         if (lastSeen !== current && latest) {
+          setWhatsNewOnScreen(true);
           setWhatsNew({ entry: latest, version: current });
         }
       } catch (err) {
@@ -183,6 +261,7 @@ export function Panel({ onOpenSettings }: PanelProps) {
   useEffect(() => {
     (async () => {
       const settings = await invoke<Record<string, string>>("get_settings").catch(() => null);
+      enterActionRef.current = parseEnterAction(settings?.panel_enter_action);
       if (settings?.crash_reports_enabled === "false") return;
       const report = await invoke<CrashReport | null>("check_crash_log").catch(() => null);
       if (report) setCrashReport(report);
@@ -190,10 +269,10 @@ export function Panel({ onOpenSettings }: PanelProps) {
   }, []);
 
   useEffect(() => {
-    if (!actionError) return;
-    const timer = setTimeout(() => setActionError(null), ACTION_ERROR_MS);
+    if (!actionMessage) return;
+    const timer = setTimeout(() => setActionMessage(null), ACTION_ERROR_MS);
     return () => clearTimeout(timer);
-  }, [actionError]);
+  }, [actionMessage]);
 
   // Drop the highlight once the user has had a moment to spot the clip.
   useEffect(() => {
@@ -227,12 +306,52 @@ export function Panel({ onOpenSettings }: PanelProps) {
     };
   }, [activeTab, loadClipsForTab]);
 
+  // Rust only announces Synapt starting or stopping, not a device going offline
+  // or coming back. While the panel has focus (it hides when it loses it), read
+  // the cached state again so device rows and the remote view stay current.
+  // The read is from memory in Rust; nothing is asked over the network.
+  useEffect(() => {
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const read = () => {
+      invoke<BridgeState>("get_bridge_state")
+        .then((next) => setBridgeState((prev) => (sameBridgeState(prev, next) ? prev : next)))
+        .catch(() => undefined);
+    };
+    const start = () => {
+      if (timer !== null) return;
+      read();
+      timer = setInterval(read, BRIDGE_REFRESH_MS);
+    };
+    const stop = () => {
+      if (timer !== null) clearInterval(timer);
+      timer = null;
+    };
+    const win = getCurrentWindow();
+    win
+      .isFocused()
+      .then((focused) => {
+        if (focused) start();
+      })
+      .catch(() => undefined);
+    const unlistenFocus = win.onFocusChanged(({ payload: focused }) => {
+      if (focused) start();
+      else stop();
+    });
+    return () => {
+      stop();
+      unlistenFocus.then((fn) => fn()).catch(() => undefined);
+    };
+  }, []);
+
   useEffect(() => {
     reloadCategories();
 
     const unlistenNew = listen<Clip>("clip:new", (event) => {
       setClips((prev) => {
         if (activeTab !== "all") return prev;
+        // A saved edit is added here as soon as it is saved, so the event can
+        // arrive for a clip that is already listed.
+        if (prev.some((c) => c.id === event.payload.id)) return prev;
         return [event.payload, ...prev];
       });
     });
@@ -263,6 +382,71 @@ export function Panel({ onOpenSettings }: PanelProps) {
     );
   }, [report]);
 
+  // Enter (and the action menu's Copy): copy, then hide the panel once the
+  // clip is on the clipboard. A click keeps the panel open, as before.
+  const copyAndHide = useCallback((id: number) => {
+    invoke("copy_clip", { id })
+      .then(() => invoke("hide_window"))
+      .catch((err) => report(err, "Could not copy the clip. Try again."));
+  }, [report]);
+
+  // Enter on a clip: copy and hide, or paste into the app that was in front,
+  // per the panel_enter_action setting. A paste that is not possible still
+  // copies, keeps the panel open and says why.
+  const enterOnClip = useCallback((id: number) => {
+    if (enterActionRef.current === "copy") {
+      copyAndHide(id);
+      return;
+    }
+    invoke<ChooseResult>("paste_clip_from_panel", { id })
+      .then((result) => setActionMessage(pasteResultMessage(result)))
+      .catch((err) => report(err, "Could not paste the clip. Try again."));
+  }, [copyAndHide, report]);
+
+  useEffect(() => {
+    const unlisten = listen<string>("settings:panel_enter_action_changed", (e) => {
+      enterActionRef.current = parseEnterAction(e.payload);
+    });
+    return () => {
+      void unlisten.then((fn) => fn());
+    };
+  }, []);
+
+  const focusSearch = useCallback(() => {
+    inputRef.current?.focus();
+  }, []);
+
+  // The guide reads the shortcuts from settings each time it opens. Modals
+  // never stack: it waits while What's New or a crash report is up.
+  const blockingModal = whatsNew !== null || crashReport !== null || tutorialRequested;
+  const openGuide = useCallback(() => {
+    if (blockingModal) return;
+    void Promise.all([
+      invoke<Record<string, string>>("get_settings").catch(() => null),
+      invoke<PickerSettings>("get_paste_picker_settings").catch(() => null),
+    ]).then(([settings, picker]) => {
+      setGuide(
+        shortcutGroups({
+          mac: isMacPlatform(navigator.userAgent),
+          enterAction: enterActionRef.current,
+          panelHotkey: settings?.hotkey || "Super+Shift+V",
+          pickerHotkey: picker?.hotkey || null,
+          pickerPastes: picker?.auto_paste ?? true,
+        }),
+      );
+    });
+  }, [blockingModal]);
+
+  const closeGuide = useCallback(() => {
+    setGuide(null);
+    focusSearch();
+  }, [focusSearch]);
+
+  /** Where the clip's row is on screen, for a layer opened under it. */
+  const rowAnchor = useCallback((clipId: number): RowAnchor | null => {
+    return anchorFor(rootRef.current, document.getElementById(clipRowId(clipId)));
+  }, []);
+
   const handleDelete = useCallback((id: number) => {
     setClips((prev) => prev.filter((c) => c.id !== id));
     setSearchResults((prev) => prev.filter((r) => r.clip_id !== id));
@@ -272,6 +456,14 @@ export function Panel({ onOpenSettings }: PanelProps) {
       report(err, "Could not delete the clip. Reopen the panel to see your current history.");
     });
   }, [report]);
+
+  // Every single-clip delete asks first, inline under its row. Undo stays.
+  const requestDelete = useCallback((id: number) => {
+    setContextMenu(null);
+    setActionMenu(null);
+    const anchor = rowAnchor(id) ?? { left: 16, rowTop: 0, rowBottom: 96 };
+    setPendingDelete({ clipId: id, anchor });
+  }, [rowAnchor]);
 
   const handleUndo = useCallback(() => {
     invoke<Clip | null>("undo_delete").catch((err) =>
@@ -360,14 +552,24 @@ export function Panel({ onOpenSettings }: PanelProps) {
     setSearchResults(results);
     setIsSearching(true);
     setActiveQuery(query);
-    setSelectedIndex(results.length > 0 ? 0 : -1);
+    // The best match starts selected, so Enter copies it.
+    setSelectedId(results[0]?.clip_id ?? null);
+    setActionMenu(null);
   }, []);
 
   const handleClearSearch = useCallback(() => {
     setSearchResults([]);
     setIsSearching(false);
     setActiveQuery("");
-    setSelectedIndex(-1);
+    setSelectedId(null);
+    setActionMenu(null);
+  }, []);
+
+  const switchTab = useCallback((tab: string) => {
+    setActiveTab(tab);
+    setSelectedIds(new Set());
+    setSelectedId(null);
+    setActionMenu(null);
   }, []);
 
   const handleEscape = useCallback(() => {
@@ -377,27 +579,215 @@ export function Panel({ onOpenSettings }: PanelProps) {
 
   const clipsById = new Map(clips.map((c) => [c.id, c] as const));
 
-  const handleKeyDown = useCallback(
-    (e: React.KeyboardEvent<HTMLDivElement>) => {
-      if (!isSearching) return;
-      const count = searchResults.length;
-      if (count === 0) return;
-      if (e.key === "ArrowDown") {
-        e.preventDefault();
-        setSelectedIndex((idx) => Math.min(idx + 1, count - 1));
-      } else if (e.key === "ArrowUp") {
-        e.preventDefault();
-        setSelectedIndex((idx) => Math.max(idx - 1, 0));
-      } else if (e.key === "Enter") {
-        e.preventDefault();
-        if (selectedIndex >= 0 && selectedIndex < count) {
-          const r = searchResults[selectedIndex];
-          if (r) handleCopy(r.clip_id);
+  // The rows the arrow keys move through, top to bottom. Groups and bulk
+  // selection are mouse-driven, so they have none.
+  const visibleIds: number[] = isSearching
+    ? searchResults.map((r) => r.clip_id).filter((id) => clipsById.has(id))
+    : bulkMode || activeTab === "groups" || loading
+      ? []
+      : clips.map((c) => c.id);
+  const visibleKey = visibleIds.join(",");
+
+  // Drop a selection whose clip left the list instead of letting it point at
+  // whatever took its place.
+  useEffect(() => {
+    const ids = visibleKey === "" ? [] : visibleKey.split(",").map(Number);
+    const pending = pendingSelectRef.current;
+    if (pending !== null && ids.includes(pending)) {
+      pendingSelectRef.current = null;
+      setSelectedId(pending);
+    } else {
+      setSelectedId((prev) => reconcileSelection(prev, ids));
+    }
+    setActionMenu((menu) => (menu && ids.includes(menu.clipId) ? menu : null));
+  }, [visibleKey]);
+
+  useScrollIntoView(searchListRef, isSearching ? selectedId : null);
+
+  const layers: PanelLayers = {
+    whatsNew: whatsNew !== null,
+    guide: guide !== null,
+    confirm: pendingDelete !== null || confirmClear,
+    actionMenu: actionMenu !== null || contextMenu !== null,
+    pane: paneOpen,
+    receivePopup: receivePopup !== null,
+    searchText: isSearching,
+  };
+
+  const openActions = useCallback((clipId: number) => {
+    const anchor = rowAnchor(clipId);
+    if (!anchor) return;
+    setContextMenu(null);
+    setActionMenu({ clipId, anchor });
+  }, [rowAnchor]);
+
+  const handleSearchKey = useCallback(
+    (e: React.KeyboardEvent<HTMLInputElement>, info: SearchKeyInfo): boolean => {
+      const count = visibleIds.length;
+      const index = indexOfId(selectedId, visibleIds);
+      switch (e.key) {
+        case "ArrowDown":
+          if (count === 0) return false;
+          setSelectedId(visibleIds[rowDown(index, count)] ?? null);
+          return true;
+        case "ArrowUp": {
+          if (index < 0) return false;
+          const next = rowUp(index, count);
+          setSelectedId(next < 0 ? null : (visibleIds[next] ?? null));
+          return true;
         }
+        case "ArrowRight":
+          if (!arrowRightOpensActions(index >= 0, info.caretAtEnd) || selectedId === null) return false;
+          openActions(selectedId);
+          return true;
+        case "Enter":
+          if (selectedId === null || index < 0) return false;
+          enterOnClip(selectedId);
+          return true;
+        case "Tab": {
+          if (bulkMode || !tabSwitchesCategory({ inputEmpty: info.query === "", altKey: e.altKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey })) {
+            return false;
+          }
+          const next = nextCategory(categoryOrder(categories.map((c) => c.name)), activeTab, e.shiftKey);
+          if (next === null) return false;
+          switchTab(next);
+          return true;
+        }
+        case "Escape": {
+          // Higher layers take Escape before the field sees it; what is left
+          // here is the search text, then the panel itself.
+          const step = escapeStep(layers);
+          return step !== "clear_search" && step !== "hide_panel";
+        }
+        case "?":
+          if (!questionOpensGuide({ key: e.key, ctrlKey: e.ctrlKey, altKey: e.altKey, metaKey: e.metaKey, query: info.query }, layers)) {
+            return false;
+          }
+          openGuide();
+          return true;
+        default:
+          return false;
       }
     },
-    [isSearching, searchResults, selectedIndex, handleCopy],
+    // layers is rebuilt every render from the state listed here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [visibleKey, selectedId, bulkMode, categories, activeTab, openActions, enterOnClip, openGuide, switchTab, isSearching, whatsNew, guide, pendingDelete, confirmClear, actionMenu, contextMenu, receivePopup, paneOpen],
   );
+
+  // A hidden panel comes back without menus or confirmations left open, and
+  // with focus in the search field.
+  useEffect(() => {
+    const unlisten = listen("window:will-hide", () => {
+      setGuide(null);
+      // The tutorial ends with the panel; Rust ends its practice too.
+      setTutorialRequested(false);
+      setActionMenu(null);
+      setPendingDelete(null);
+      setContextMenu(null);
+      // An open edit pane keeps its text and focus across a hide.
+      if (!editOpenRef.current) focusSearch();
+    });
+    return () => {
+      unlisten.then((fn) => fn()).catch(() => undefined);
+    };
+  }, [focusSearch]);
+
+  const confirmDelete = useCallback(() => {
+    if (!pendingDelete) return;
+    const id = pendingDelete.clipId;
+    // Keep the keyboard on the row that takes the deleted one's place.
+    if (selectedId === id) setSelectedId(neighbourAfterRemoval(id, visibleIds));
+    setPendingDelete(null);
+    handleDelete(id);
+    focusSearch();
+    // visibleIds is derived from state already listed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingDelete, selectedId, visibleKey, handleDelete, focusSearch]);
+
+  const cancelDelete = useCallback(() => {
+    setPendingDelete(null);
+    focusSearch();
+  }, [focusSearch]);
+
+  const closeActionMenu = useCallback(() => {
+    setActionMenu(null);
+  }, []);
+
+  const openEdit = useCallback((id: number) => {
+    const clip = clips.find((c) => c.id === id);
+    if (!clip) return;
+    setActionMenu(null);
+    setContextMenu(null);
+    setPendingDelete(null);
+    setSelectedId(id);
+    setEditClip(clip);
+  }, [clips]);
+
+  // Back on the row the pane was opened from, with focus in the search field.
+  const closeEdit = useCallback(() => {
+    setEditClip(null);
+    requestAnimationFrame(focusSearch);
+  }, [focusSearch]);
+
+  // A saved edit is the newest clip: show it at the top of All and select it.
+  const handleEditSaved = useCallback(
+    (saved: Clip, copied: boolean, copyRequested: boolean) => {
+      setEditClip(null);
+      if (isSearching) setClearSearchRequest((n) => n + 1);
+      if (activeTab !== "all") switchTab("all");
+      setClips((prev) => (prev.some((c) => c.id === saved.id) ? prev : [saved, ...prev]));
+      pendingSelectRef.current = saved.id;
+      if (copyRequested && !copied) {
+        setActionError("The clip was saved, but it could not be copied. Select it and press Enter to copy it.");
+      }
+      requestAnimationFrame(focusSearch);
+    },
+    [isSearching, activeTab, switchTab, focusSearch],
+  );
+
+  // Keyboard and screen readers cannot reach what the pane covers.
+  useEffect(() => {
+    coveredRef.current?.toggleAttribute("inert", paneOpen);
+  }, [paneOpen]);
+
+  // Which offline devices can still be browsed: those with a kept list. Asked
+  // again whenever the device list changes or the browse view closes.
+  const offlineKey = bridgeState.active
+    ? bridgeState.peers.filter((p) => !p.online).map((p) => p.id).join(",")
+    : "";
+  useEffect(() => {
+    if (browsePeer !== null) return;
+    let current = true;
+    const ids = offlineKey === "" ? [] : offlineKey.split(",");
+    Promise.all(
+      ids.map((peerId) =>
+        invoke<PeerSnapshot | null>("get_cached_peer_clips", { peerId })
+          .then((snap) => (snap ? peerId : null))
+          .catch(() => null),
+      ),
+    ).then((found) => {
+      if (current) setCachedPeerIds(new Set(found.filter((id): id is string => id !== null)));
+    });
+    return () => {
+      current = false;
+    };
+  }, [offlineKey, browsePeer]);
+
+  const openBrowse = useCallback((peer: SynaptPeer) => {
+    setActionMenu(null);
+    setContextMenu(null);
+    setPendingDelete(null);
+    setBrowsePeer({ id: peer.id, name: peer.name });
+  }, []);
+
+  const closeBrowse = useCallback(() => {
+    setBrowsePeer(null);
+    requestAnimationFrame(focusSearch);
+  }, [focusSearch]);
+
+  const browsedPeer = browsePeer
+    ? bridgeState.peers.find((p) => p.id === browsePeer.id)
+    : undefined;
 
   const emptyStateFor = (tab: string): { title: string; detail: string } => {
     if (tab === "pinned") {
@@ -416,6 +806,7 @@ export function Panel({ onOpenSettings }: PanelProps) {
     const rect = rootRef.current?.getBoundingClientRect();
     const x = e.clientX - (rect?.left ?? 0);
     const y = e.clientY - (rect?.top ?? 0);
+    setActionMenu(null);
     setContextMenu({ x, y, clip });
   };
 
@@ -424,8 +815,7 @@ export function Panel({ onOpenSettings }: PanelProps) {
       ref={rootRef}
       initial={PANEL_ENTER.initial}
       animate={entrance}
-      tabIndex={0}
-      onKeyDown={handleKeyDown}
+      tabIndex={-1}
       className="flex flex-col w-screen h-screen overflow-hidden focus:outline-none relative"
       style={{
         backgroundColor: "var(--bg)",
@@ -449,7 +839,8 @@ export function Panel({ onOpenSettings }: PanelProps) {
           </span>
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1 min-w-0">
+          <TestBuildBadge />
           {bulkMode ? (
             <>
               <button
@@ -497,6 +888,15 @@ export function Panel({ onOpenSettings }: PanelProps) {
               </button>
               <button
                 type="button"
+                onClick={openGuide}
+                title="Keyboard shortcuts (?)"
+                aria-label="Keyboard shortcuts"
+                className="icon-button"
+              >
+                <Keyboard size={14} />
+              </button>
+              <button
+                type="button"
                 onClick={() => setConfirmClear(true)}
                 title="Clear history"
                 aria-label="Clear history"
@@ -531,14 +931,18 @@ export function Panel({ onOpenSettings }: PanelProps) {
         </div>
       )}
 
-      {actionError && (
+      {actionMessage && (
         <div className="flex items-start justify-between gap-2 px-4 pb-2 shrink-0">
-          <p role="alert" className="error-text flex-1">
-            {actionError}
+          <p
+            role="alert"
+            className="error-text flex-1"
+            style={actionMessage.tone === "warning" ? { color: "var(--warning)" } : undefined}
+          >
+            {actionMessage.text}
           </p>
           <button
             type="button"
-            onClick={() => setActionError(null)}
+            onClick={() => setActionMessage(null)}
             aria-label="Dismiss message"
             className="icon-button shrink-0"
           >
@@ -569,21 +973,25 @@ export function Panel({ onOpenSettings }: PanelProps) {
         </div>
       )}
 
+      <div className="relative flex-1 min-h-0 flex flex-col">
+      <div ref={coveredRef} className="flex-1 min-h-0 flex flex-col">
       <SearchBar
+        clearRequest={clearSearchRequest}
+        inputRef={inputRef}
         onResults={handleResults}
         onClear={handleClearSearch}
         onEscape={handleEscape}
         onError={(err) => report(err, "Search failed. Try again.")}
+        onKey={handleSearchKey}
+        controls={visibleIds.length > 0 ? LIST_ID : undefined}
+        activeDescendant={menuActiveId ?? (selectedId !== null ? clipRowId(selectedId) : undefined)}
       />
 
       {!isSearching && (
         <CategoryTabs
           categories={categories}
           active={activeTab}
-          onChange={(tab) => {
-            setActiveTab(tab);
-            setSelectedIds(new Set());
-          }}
+          onChange={switchTab}
           onDeleteCategory={handleDeleteCategory}
         />
       )}
@@ -594,6 +1002,8 @@ export function Panel({ onOpenSettings }: PanelProps) {
           onSendLatest={async (peerId) => {
             await invoke("send_latest_clip_to_peer", { peerId });
           }}
+          onBrowse={openBrowse}
+          cachedPeerIds={cachedPeerIds}
         />
       )}
 
@@ -604,7 +1014,13 @@ export function Panel({ onOpenSettings }: PanelProps) {
             detail="Check the spelling, or try a shorter search."
           />
         ) : (
-          <div className="flex-1 overflow-y-auto relative">
+          <div
+            ref={searchListRef}
+            id={LIST_ID}
+            role="listbox"
+            aria-label="Search results"
+            className="flex-1 overflow-y-auto relative"
+          >
             <AnimatePresence mode="popLayout">
               {searchResults.map((result, idx) => {
                 const clip = clipsById.get(result.clip_id);
@@ -618,10 +1034,11 @@ export function Panel({ onOpenSettings }: PanelProps) {
                     <ClipCard
                       clip={clip}
                       onCopy={handleCopy}
-                      onDelete={handleDelete}
+                      onDelete={requestDelete}
                       matchPositions={result.match_positions}
-                      selected={idx === selectedIndex}
+                      selected={result.clip_id === selectedId}
                       onRightClick={(e) => onCardRightClick(clip, e)}
+                      onOpen={openEdit}
                     />
                   </motion.div>
                 );
@@ -638,7 +1055,7 @@ export function Panel({ onOpenSettings }: PanelProps) {
           key={activeTab}
           clips={clips}
           onCopy={handleCopy}
-          onDelete={handleDelete}
+          onDelete={requestDelete}
           loading={loading}
           emptyTitle={emptyStateFor(activeTab).title}
           emptyDetail={emptyStateFor(activeTab).detail}
@@ -647,9 +1064,36 @@ export function Panel({ onOpenSettings }: PanelProps) {
           onToggleSelect={toggleSelect}
           onRightClick={onCardRightClick}
           scrollToId={scrollToClipId}
+          selectedId={selectedId}
+          listId={LIST_ID}
+          onOpen={openEdit}
         />
       )}
+      </div>
 
+      <AnimatePresence>
+        {editClip && (
+          <ClipEditPane
+            key={editClip.id}
+            clip={editClip}
+            onClose={closeEdit}
+            onSaved={handleEditSaved}
+          />
+        )}
+        {browsePeer && (
+          <RemoteBrowseView
+            key={browsePeer.id}
+            peerId={browsePeer.id}
+            deviceName={browsedPeer?.name ?? browsePeer.name}
+            online={bridgeState.active && (browsedPeer?.online ?? false)}
+            onClose={closeBrowse}
+          />
+        )}
+      </AnimatePresence>
+      </div>
+
+      {/* Popups and notices: a click on them never counts as leaving a pane. */}
+      <div data-keep-pane className="contents">
       {/* Pinned under the list in its own space, so it never covers clips. */}
       <AnimatePresence>
         {updateNotice.visible && updateNotice.info && (
@@ -678,12 +1122,14 @@ export function Panel({ onOpenSettings }: PanelProps) {
       </AnimatePresence>
 
       <AnimatePresence>
-        {receivePopup && (
+        {/* Waits while the tutorial is open; the clip is already in history. */}
+        {receivePopup && !tutorialRequested && (
           <ClipReceivePopup
             key={receivePopup.clip_id}
             clip_id={receivePopup.clip_id}
             content={receivePopup.content}
             sender_name={receivePopup.sender_name}
+            keysEnabled={receivePopupTakesKeys(layers)}
             onCopy={() => setReceivePopup(null)}
             onView={() => {
               // A received clip always lands in the full history, which the other
@@ -698,6 +1144,12 @@ export function Panel({ onOpenSettings }: PanelProps) {
       </AnimatePresence>
 
       <AnimatePresence>
+        {guide && !blockingModal && (
+          <ShortcutGuide key="shortcut-guide" groups={guide} onClose={closeGuide} />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence onExitComplete={() => setWhatsNewOnScreen(false)}>
         {whatsNew && (
           <WhatsNewModal
             key="whats-new"
@@ -705,9 +1157,23 @@ export function Panel({ onOpenSettings }: PanelProps) {
             data={whatsNew.entry}
             onDismiss={dismissWhatsNew}
             onSeeAll={openChangelog}
+            onAction={() => setTutorialRequested(true)}
           />
         )}
       </AnimatePresence>
+
+      <AnimatePresence>
+        {tutorialOpen && (
+          <QuickPasteTutorial
+            key="quickpaste-tutorial"
+            onClose={() => {
+              setTutorialRequested(false);
+              focusSearch();
+            }}
+          />
+        )}
+      </AnimatePresence>
+      </div>
 
       {contextMenu && (
         <ContextMenu
@@ -719,7 +1185,7 @@ export function Panel({ onOpenSettings }: PanelProps) {
           onCopy={() => handleCopy(contextMenu.clip.id)}
           onPin={() => handleTogglePin(contextMenu.clip)}
           onCategoryAssign={(cat) => handleAssignCategory(contextMenu.clip, cat)}
-          onDelete={() => handleDelete(contextMenu.clip.id)}
+          onDelete={() => requestDelete(contextMenu.clip.id)}
           peers={bridgeState.active ? bridgeState.peers : []}
           onSendToDevice={async (peerId) => {
             await invoke("send_clip_to_peer", {
@@ -728,6 +1194,45 @@ export function Panel({ onOpenSettings }: PanelProps) {
             });
           }}
         />
+      )}
+
+      {actionMenu && (
+        <ActionMenu
+          key={actionMenu.clipId}
+          anchor={actionMenu.anchor}
+          canEdit={true}
+          peers={bridgeState.active ? bridgeState.peers : []}
+          onActiveChange={setMenuActiveId}
+          onClose={closeActionMenu}
+          onRun={(item) => {
+            const id = actionMenu.clipId;
+            setActionMenu(null);
+            if (item === "copy") copyAndHide(id);
+            else if (item === "edit") openEdit(id);
+            else if (item === "delete") requestDelete(id);
+          }}
+          onSend={async (peerId) => {
+            const clip = clipsById.get(actionMenu.clipId);
+            if (!clip) throw new Error("Clip not found");
+            await invoke("send_clip_to_peer", { peerId, content: clip.content });
+          }}
+        />
+      )}
+
+      {pendingDelete && (
+        <AnchoredLayer
+          key={pendingDelete.clipId}
+          anchor={pendingDelete.anchor}
+          onOutside={cancelDelete}
+          width={400}
+        >
+          <InlineConfirm
+            message="Delete this clip? You can undo it from the header."
+            confirmLabel="Delete"
+            onConfirm={confirmDelete}
+            onCancel={cancelDelete}
+          />
+        </AnchoredLayer>
       )}
     </motion.div>
   );
