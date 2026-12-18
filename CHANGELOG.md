@@ -2,7 +2,7 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [0.7.0]
+## [0.7.0] - 2026-12-18
 ### Added
 - Quick Paste: press Ctrl+Alt+V (Control+Option+V on a Mac) to pick a recent clip without opening the panel. Choose between three designs, 3, 6 or 9 clips, and where it appears
 - Quick Paste pastes into the app you were using. On a Mac this needs the Accessibility permission, and on Wayland the clip is copied for you to paste
